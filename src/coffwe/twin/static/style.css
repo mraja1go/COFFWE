@@ -142,7 +142,7 @@ summary.area { font-weight: 600; }
 .legend:empty { display: none; }
 .ramp { width: 120px; height: 10px; border-radius: 3px; display: inline-block; }
 .hint {
-  position: absolute; bottom: 10px; right: 10px; font-size: 12px; color: #fff;
+  position: absolute; top: 14px; right: 60px; font-size: 12px; color: #fff;
   text-shadow: 0 0 3px #000;
 }
 .loading {
@@ -160,3 +160,10 @@ summary.area { font-weight: 600; }
   .weather { order: 3; flex-basis: 100%; }
   .hint { display: none; }
 }
+
+.sdot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; margin-right: 4px; vertical-align: middle; }
+.sbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 4px 0; }
+.sbar span { display: block; }
+.spark { display: block; margin-top: 6px; }
+.spark .grid { stroke: var(--line); stroke-width: 1; }
+.toolbar { flex-wrap: wrap; max-width: calc(100% - 20px); }

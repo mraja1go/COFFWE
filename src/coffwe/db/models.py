@@ -10,12 +10,14 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    REAL,
     CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
     Index,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -1044,3 +1046,71 @@ class WorldEntity(Base):
     z: Mapped[float]
     attrs: Mapped[dict] = mapped_column(JSONB, server_default="{}")
     layout_version: Mapped[str] = mapped_column(String(16))
+
+
+class PlantState(Base):
+    """Weekly snapshot of every plant's true state (the simulator's view).
+
+    A TimescaleDB hypertable: ~45k rows a week. `health` 0-1; `rust` and `defoliation`
+    are shares of the bush's leaf area; `borer` the share of its berries bored.
+    """
+
+    __tablename__ = "plant_state"
+    __table_args__ = (Index("ix_plant_state_tag_time", "tag", "time"),)  # one plant's history
+
+    time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(16), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    health: Mapped[float] = mapped_column(REAL)
+    rust: Mapped[float] = mapped_column(REAL)
+    defoliation: Mapped[float] = mapped_column(REAL)
+    borer: Mapped[float] = mapped_column(REAL)
+    cherry_kg: Mapped[float] = mapped_column(REAL)
+    age_years: Mapped[float] = mapped_column(REAL)
+
+
+class PlantEvent(Base):
+    """A plant died (and why) or was replanted."""
+
+    __tablename__ = "plant_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(index=True)
+    tag: Mapped[str] = mapped_column(String(16), index=True)
+    event: Mapped[str] = mapped_column(String(16))
+    cause: Mapped[str | None] = mapped_column(String(40))
+
+
+class PlantObservation(Base):
+    """What a scout (or the pickers) recorded about one plant -- the estate's knowledge.
+
+    rust_class 0-3 (none seen / light / moderate / severe); bored_of_30: bored berries in
+    a 30-berry sample; seen: alive / dead / quick wilt / fruit rot.
+    """
+
+    __tablename__ = "plant_observations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(index=True)
+    tag: Mapped[str] = mapped_column(String(16), index=True)
+    observer: Mapped[str] = mapped_column(String(16))
+    seen: Mapped[str] = mapped_column(String(16))
+    rust_class: Mapped[int | None] = mapped_column(SmallInteger)
+    bored_of_30: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class EntityState(Base):
+    """Daily status and health (0-1) of each animal, hive, machine and worker.
+
+    A TimescaleDB hypertable; `detail` holds the entity-specific numbers (a cow's days in
+    milk, a hive's frames of bees, a machine's wear, a worker's activity and location).
+    """
+
+    __tablename__ = "entity_state"
+    __table_args__ = (Index("ix_entity_state_entity_time", "entity", "time"),)
+
+    time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    entity: Mapped[str] = mapped_column(String(48), primary_key=True)
+    status: Mapped[str] = mapped_column(String(24))
+    health: Mapped[float] = mapped_column(REAL)
+    detail: Mapped[dict] = mapped_column(JSONB, server_default="{}")

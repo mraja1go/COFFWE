@@ -23,6 +23,7 @@ import pandas as pd
 from coffwe.estate_data import BLOCKS
 from coffwe.sim import soil as soil_mod
 from coffwe.sim.coffee import CoffeeModel
+from coffwe.sim.entities import entity_days, worker_days
 from coffwe.sim.harvest import HarvestModel
 from coffwe.sim.hydrology import simulate_water
 from coffwe.sim.livestock import BeeModel, CattleModel
@@ -35,6 +36,7 @@ from coffwe.sim.machines import (
 from coffwe.sim.management import BaselineManagement
 from coffwe.sim.organics import OrganicsModel
 from coffwe.sim.pests import PestModel, rust_temperature_weight
+from coffwe.sim.plants import PlantLayer
 from coffwe.sim.rng import stream
 from coffwe.sim.truth import DEFAULT_ROOT, RunInfo, TruthStore, run_id_for
 from coffwe.sim.weather import generate_weather_for_seed
@@ -72,6 +74,7 @@ def run(
     coffee = CoffeeModel(stream(seed, "coffee"))
     harvest = HarvestModel(stream(seed, "harvest"), ledger_from=EVENTS_START)
     pests = PestModel(stream(seed, "pests"), coffee)
+    plants = PlantLayer(stream(seed, "plants"), EVENTS_START)  # every bush, vine, palm, tree
     manager = BaselineManagement(ipm_enabled=ipm)
     scouting = stream(seed, "scouting")  # sampling noise in the keeper's pest counts
     machines = MachineModel(stream(seed, "machines"))
@@ -141,6 +144,17 @@ def run(
             fallen_kg={f"{r['block_code']}-{r['variety']}": r["fallen_kg"] for r in today_coffee},
             picked_kg={f"{r['block_code']}-{r['variety']}": r["picked_kg"] for r in today_harvest},
         )
+        plants.on_day(
+            day,
+            {p.code: p for p in pests.units},
+            today_coffee,
+            water_stress=1 - daily("water_stress", np.mean),  # soil reports FAO-56 Ks (1 = none)
+            soil_moisture=daily("soil_moisture", np.mean),
+            rain_mm=mast_rain,
+            rain_3d_mm=float(wx["rainfall"][max(0, (d - 2) * 24) : (d + 1) * 24].sum()),
+            max_wind_ms=float(wx["wind_speed"][d * 24 : (d + 1) * 24].max()),
+            picked_blocks={r["block_code"] for r in today_harvest if r.get("picked_kg", 0) > 0},
+        )
         manager.ipm(day, coffee, pests, harvest.ledger, EVENTS_START, mast_rain, scouting)
 
         # Livestock takes over from the seeded history on EVENTS_START.
@@ -150,11 +164,17 @@ def run(
         if cattle is not None and bees is not None:
             cattle.on_day(day)
             herd_rows += [
-                {"date": pd.Timestamp(day), "cattle_code": a.code, "lactating": a.lactating,
-                 "pregnant": a.pregnant, "days_in_milk": a.days_in_milk(day) if a.lactating else 0,
-                 "weight_kg": round(a.weight_kg, 1)}
+                {
+                    "date": pd.Timestamp(day),
+                    "cattle_code": a.code,
+                    "lactating": a.lactating,
+                    "pregnant": a.pregnant,
+                    "days_in_milk": a.days_in_milk(day) if a.lactating else 0,
+                    "weight_kg": round(a.weight_kg, 1),
+                    "in_treatment": bool(a.withdrawal_until and a.withdrawal_until >= day),
+                }
                 for a in cattle.herd.values()
-            ]  # fmt: skip
+            ]
             blooming = sum(
                 1 for b in coffee.blossom_log if 0 <= (day - b["opened_on"]).days < BLOOM_DAYS
             ) / len(coffee.units)
@@ -184,8 +204,10 @@ def run(
         if day >= EVENTS_START:
             ledger = harvest.ledger
             fuel = [("DIESEL", caps["power_cut_hours"] * GENSET_L_PER_HOUR, "generator, power cut")]
-            fuel += [("PETROL-2T", h * PETROL_L_PER_HOUR, f"{code} field work")
-                     for code, h in field_hours.items()]  # fmt: skip
+            fuel += [
+                ("PETROL-2T", h * PETROL_L_PER_HOUR, f"{code} field work")
+                for code, h in field_hours.items()
+            ]
             for item, qty, note in fuel:
                 if qty > 0:
                     ledger.record(day, item, -qty, "used", notes=note)
@@ -194,6 +216,10 @@ def run(
                     ledger.record(day, item, -qty, "used", notes=f"repair of {asset}")
         manager.reorder(day, harvest.ledger, EVENTS_START)
 
+    last_day = start + timedelta(days=days - 1)
+    if not plants.weekly or plants.weekly[-1]["day"] != last_day:
+        plants.snapshot(last_day)  # the run's final state, whatever weekday it ends on
+
     block_frame = soil_mod.to_frame(weather.index, block_hours)
     store.write("block_hourly", block_frame)
     # Truth for the gauges and corridor sensors (Phase 3): streams, reservoir, wildlife.
@@ -201,7 +227,15 @@ def run(
     wildlife, elephant_visits = simulate_wildlife(start, end, stream(seed, "wildlife"))
     store.write("wildlife_hourly", wildlife)
     store.write("coffee_daily", pd.DataFrame(coffee_rows).set_index("date").round(3))
-    datasets = ["weather_hourly", "block_hourly", "water_hourly", "wildlife_hourly", "coffee_daily"]
+    store.write("plant_weekly", plants.weekly_frame())
+    datasets = [
+        "weather_hourly",
+        "block_hourly",
+        "water_hourly",
+        "wildlife_hourly",
+        "coffee_daily",
+        "plant_weekly",
+    ]
     batch_log = [
         {k: v for k, v in vars(b).items() if k != "picks"} | {"pickers": len(b.picks)}
         for b in harvest.batches
@@ -212,8 +246,13 @@ def run(
         for w, kg in b.picks
     ]
     movement_log = [vars(m) for m in harvest.ledger.movements]
+    worker_rows = worker_days(
+        stream(seed, "workforce"), start, end, harvest.batches, plants.scouting
+    )
+    entity_rows: list[dict] = []
     livestock_logs = []
     if cattle is not None and bees is not None:
+        entity_rows = entity_days(herd_rows, cattle.health, bees, machines.daily)
         colony_log = [
             {k: v for k, v in vars(c).items() if k != "old_queens"} for c in bees.colonies
         ]
@@ -225,6 +264,7 @@ def run(
             ("hive_daily", bees.daily, "day"),
             ("honey_harvests", bees.harvests, "day"),
             ("bee_colonies", colony_log, "established_on"),
+            ("entity_daily", entity_rows, "day"),
         ]
     for name, log, key in (
         ("coffee_blossoms", coffee.blossom_log, "opened_on"),
@@ -240,6 +280,9 @@ def run(
         ("asset_events", machines.events, "day"),
         ("organics_log", organics.log, "day"),
         ("elephant_visits", elephant_visits, "start"),
+        ("plant_events", plants.events, "day"),
+        ("scouting_log", plants.scouting, "day"),
+        ("worker_daily", worker_rows, "day"),
         *livestock_logs,
     ):
         if log:
@@ -263,7 +306,12 @@ def run(
         # Imported here so the simulator itself never needs a database to run.
         from coffwe.seed import seed as reseed
         from coffwe.seed import set_estate_clock
-        from coffwe.sim.db import write_events, write_livestock, write_machines
+        from coffwe.sim.db import (
+            write_entity_states,
+            write_events,
+            write_livestock,
+            write_machines,
+        )
 
         if session_factory is None:
             from coffwe.db.base import SessionLocal as session_factory
@@ -273,6 +321,7 @@ def run(
             if cattle is not None and bees is not None:
                 counts |= write_livestock(session, cattle, bees)
             counts |= write_machines(session, machines, EVENTS_START)
+            counts |= write_entity_states(session, plants, worker_rows, entity_rows, EVENTS_START)
             # The database now holds the whole run: its "now" is the run's end.
             set_estate_clock(session, datetime.combine(end, time(0, 0), tzinfo=IST_ZONE))
             session.commit()

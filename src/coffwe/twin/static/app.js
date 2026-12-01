@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=world-3";
+import * as models from "./models.js?v=health-1";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -187,6 +187,8 @@ const COATS = ["#7a4a2c", "#3a2a22", "#b8956a", "#5e3b26"];
 
 const pickables = [];
 const canopy = []; // shade trees and palms: can be hidden to see the coffee beneath
+const plantMeshes = []; // instanced plant meshes (recoloured by health)
+const objOf = []; // entity index -> its scene object (one-off models)
 let stationLeds = null;
 const dummy = new THREE.Object3D();
 
@@ -201,7 +203,10 @@ function instanced(geom, colour, list, place, colourOf, material = models.SOLID)
     mesh.setMatrixAt(id, dummy.matrix);
     mesh.setColorAt(id, c.set(colourOf ? colourOf(ei) : colour));
   });
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  if (mesh.instanceColor) {
+    mesh.instanceColor.needsUpdate = true;
+    mesh.userData.natural = mesh.instanceColor.array.slice(); // to restore after health mode
+  }
   mesh.userData.idx = list;
   pickables.push(mesh);
   scene.add(mesh);
@@ -216,6 +221,7 @@ function place(model, ei, pos, rotY = 0, scale = 1) {
   obj.scale.setScalar(scale);
   obj.traverse((m) => { if (m.isMesh) { m.userData.ei = ei; pickables.push(m); } });
   scene.add(obj);
+  objOf[ei] = obj;
   return obj;
 }
 
@@ -230,25 +236,27 @@ function buildEntities() {
 
   // coffee bushes (instanced: tens of thousands share one model)
   for (const sp of ["AR", "RB"]) {
-    instanced(models.coffee(sp).solid, "#ffffff", plant(sp), (i, d) => {
+    plantMeshes.push(instanced(models.coffee(sp).solid, "#ffffff", plant(sp), (i, d) => {
       d.position.copy(base(i, -0.05)); d.scale.setScalar(0.8 + 0.35 * hash(i)); d.rotation.y = spin(i);
-    });
+    }));
   }
-  canopy.push(instanced(models.arecaPalm().solid, "#ffffff", plant("AN"), (i, d) => {
+  plantMeshes.push(instanced(models.arecaPalm().solid, "#ffffff", plant("AN"), (i, d) => {
     d.position.copy(base(i, -0.1)); d.scale.setScalar(0.85 + 0.3 * hash(i)); d.rotation.y = spin(i);
   }));
-  instanced(models.pepperVine().solid, "#ffffff", plant("PP"), (i, d) => {
+  canopy.push(plantMeshes.at(-1));
+  plantMeshes.push(instanced(models.pepperVine().solid, "#ffffff", plant("PP"), (i, d) => {
     d.position.copy(base(i, -0.05)); d.scale.set(1, 0.85 + 0.3 * hash(i), 1); d.rotation.y = spin(i);
-  });
+  }));
   // shade and forest trees, grouped by form; each species gets its own subtle tint
   const forms = {};
   for (const i of by((i) => E.kind[i] === "plant" && !["AR", "RB", "AN", "PP"].includes(E.species[i]))) {
     (forms[models.TREE_FORM[E.species[i]] || "broad"] ||= []).push(i);
   }
   for (const [form, list] of Object.entries(forms)) {
-    canopy.push(instanced(models.tree(form).solid, null, list, (i, d) => {
+    plantMeshes.push(instanced(models.tree(form).solid, null, list, (i, d) => {
       d.position.copy(base(i, -0.2)); d.scale.setScalar(0.75 + 0.4 * hash(i)); d.rotation.y = spin(i);
     }, (i) => { const h = strHash(E.species[i]), v = 0.85 + 0.2 * hash(i * 3); return new THREE.Color(v * (0.9 + 0.15 * h), v, v * (0.95 - 0.1 * h)); }));
+    canopy.push(plantMeshes.at(-1));
   }
 
   // buildings
@@ -282,6 +290,12 @@ function buildEntities() {
   for (const i of stations) place(models.station(E.sub[i] || "field"), i, base(i), spin(i));
   stationLeds = instanced(new THREE.SphereGeometry(0.11, 10, 8), "#888888", stations, (i, d) => d.position.copy(base(i, 3.45)), null,
     new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  // status lights (health mode): one small glowing ball over every animal, hive, machine, person
+  statusLights = instanced(new THREE.SphereGeometry(0.22, 10, 8), "#888888",
+    by((i) => ["animal", "hive", "asset", "worker"].includes(E.kind[i])), (i, d) => d.position.copy(lightPos(i)), null,
+    new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  statusLights.visible = false;
+  pickables.splice(pickables.indexOf(statusLights), 1);
   // people
   for (const i of by((i) => E.kind[i] === "worker")) {
     const role = E.sub[i];
@@ -289,6 +303,10 @@ function buildEntities() {
     place(models.person({ shirt: ROLE_COLOUR[role] || "#555555", picker: role === "picker", hat }), i, base(i), spin(i));
   }
 }
+
+const LIGHT_LIFT = { animal: 2.0, hive: 1.5, asset: 3.0, worker: 2.3 };
+const lightPos = (i) => (objOf[i] ? objOf[i].position.clone() : base(i)).add(new THREE.Vector3(0, LIGHT_LIFT[E.kind[i]] || 2, 0));
+let statusLights = null;
 
 function paintStations() {
   if (!stationLeds || !state) return;
@@ -298,6 +316,125 @@ function paintStations() {
     stationLeds.setColorAt(id, c.set(HEALTH_COLOUR[s ? s.health : "no data"]));
   });
   stationLeds.instanceColor.needsUpdate = true;
+}
+
+// --- health: truth (simulator) or known (scouting records) ------------------------------------
+
+const STATUS_COLOUR = { healthy: "#3fae5a", young: "#9bd770", "water stress": "#e2c044", rust: "#e8843a",
+  "severe rust": "#b8432c", borer: "#8e5bd6", "quick wilt": "#7a5230", "fruit rot": "#d9534f", dead: "#3b3b3b",
+  unknown: "#b4bcc2" };
+const HEALTH_MAT = new THREE.MeshLambertMaterial({ flatShading: true }); // colour = status only
+let H = null; // the latest /api/health payload
+const plantStatus = new Map(); // tag -> [status, health, observation age]
+const entStatus = new Map(); // key -> {status, health, detail}
+let healthDay = null;
+const mode = () => $("show").value; // natural | truth | known
+
+async function loadHealth() {
+  const view = mode() === "known" ? "known" : "truth";
+  H = await (await fetch(`/api/health?view=${view}`)).json();
+  plantStatus.clear();
+  H.plants.tags.forEach((t, k) => plantStatus.set(t, [H.statuses[H.plants.status[k]], H.plants.health[k], H.plants.obs_age_days ? H.plants.obs_age_days[k] : null]));
+  entStatus.clear();
+  for (const [k, v] of Object.entries(H.entities)) entStatus.set(k, v);
+  moveWorkers();
+  paintHealth();
+  updateDots();
+}
+
+function statusOf(ei) {
+  if (E.kind[ei] === "plant") {
+    const s = plantStatus.get(E.code[ei]);
+    return s ? { status: s[0], health: s[1], age: s[2] } : { status: "unknown", health: null };
+  }
+  return entStatus.get(E.key[ei]) || null;
+}
+const healthColour = (h) => (h === null || h === undefined ? "#b4bcc2" : h >= 0.8 ? "#3fae5a" : h >= 0.5 ? "#e2a03a" : "#d0453a");
+function dotColour(ei) {
+  const s = statusOf(ei);
+  if (!s) return "transparent";
+  return E.kind[ei] === "plant" ? STATUS_COLOUR[s.status] || "#888" : healthColour(s.health);
+}
+
+function paintHealth() {
+  const on = mode() !== "natural";
+  const c = new THREE.Color();
+  for (const m of plantMeshes) {
+    m.material = on ? HEALTH_MAT : models.SOLID;
+    if (on) m.userData.idx.forEach((ei, id) => m.setColorAt(id, c.set(STATUS_COLOUR[statusOf(ei).status] || "#888")));
+    else m.instanceColor.array.set(m.userData.natural);
+    m.instanceColor.needsUpdate = true;
+  }
+  if (statusLights) {
+    statusLights.visible = on;
+    statusLights.userData.idx.forEach((ei, id) => {
+      const s = statusOf(ei);
+      statusLights.setColorAt(id, c.set(s ? healthColour(s.health) : "#b4bcc2"));
+    });
+    statusLights.instanceColor.needsUpdate = true;
+  }
+  legend($("ground").value);
+}
+
+// Workers go where today's work is: their block, their workplace, or (off) nowhere on the map.
+function moveWorkers() {
+  if (!H) return;
+  for (const [key, pos] of Object.entries(H.workers)) {
+    const ei = E.key.indexOf(key);
+    const obj = objOf[ei];
+    if (!obj) continue;
+    obj.visible = !!pos;
+    if (pos) { obj.position.copy(v3(pos.x, pos.y, pos.z)); E.x[ei] = pos.x; E.y[ei] = pos.y; E.z[ei] = pos.z; }
+  }
+  if (statusLights) {
+    statusLights.userData.idx.forEach((ei, id) => {
+      dummy.position.copy(lightPos(ei)); dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(objOf[ei] && !objOf[ei].visible ? 0 : 1);
+      dummy.updateMatrix(); statusLights.setMatrixAt(id, dummy.matrix);
+    });
+    statusLights.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function updateDots() {
+  document.querySelectorAll(".ent .sdot").forEach((d) => { d.style.background = dotColour(Number(d.parentElement.dataset.ei)); });
+}
+
+// a small line chart of health over time (and rust / borer for coffee)
+function sparkline(hist) {
+  if (!hist || hist.length < 2) return "";
+  const W2 = 290, H2 = 64, n = hist.length;
+  const xs = (k) => 4 + (k / (n - 1)) * (W2 - 8), ys = (v) => H2 - 6 - v * (H2 - 14);
+  const line = (key, col) => `<polyline fill="none" stroke="${col}" stroke-width="1.6" points="${hist.map((p, k) => `${xs(k).toFixed(1)},${ys(Math.min(1, p[key] ?? 0)).toFixed(1)}`).join(" ")}"/>`;
+  const extra = "rust" in hist[0] ? line("rust", STATUS_COLOUR.rust) + line("borer", STATUS_COLOUR.borer) : "";
+  return `<svg class="spark" viewBox="0 0 ${W2} ${H2}" width="100%" height="${H2}"><line x1="4" x2="${W2 - 4}" y1="${ys(1)}" y2="${ys(1)}" class="grid"/><line x1="4" x2="${W2 - 4}" y1="${ys(0)}" y2="${ys(0)}" class="grid"/>${line("health", "#3fae5a")}${extra}</svg>
+    <div class="note">${hist[0].t} → ${hist[n - 1].t}: <span style="color:#3fae5a">health</span>${extra ? ` · <span style="color:${STATUS_COLOUR.rust}">rust (leaf share)</span> · <span style="color:${STATUS_COLOUR.borer}">borer (berries bored)</span>` : ""}</div>`;
+}
+
+function renderHealth(d) {
+  const hh = d.health;
+  if (!hh || !hh.truth) return "";
+  const pct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
+  const chip = (st) => `<span class="badge" style="background:${STATUS_COLOUR[st] || healthColour(null)}">${st}</span>`;
+  let h = "";
+  if (d.kind === "plant") {
+    const t = hh.truth, k = hh.known;
+    h += `<h4>Health · truth (simulator)</h4>${table({ status: chip(t.status), health: pct(t.health), "rust (leaf area)": pct(t.rust),
+      "leaves lost": pct(t.defoliation), "berries bored": pct(t.borer), "cherries on bush": `${Number(t.cherry_kg).toFixed(2)} kg`,
+      age: `${Number(t.age_years).toFixed(1)} years`, snapshot: t.as_of_snapshot })}`;
+    h += `<h4>Health · known to the estate</h4>` + (k.status === "unknown"
+      ? `<p class="note">Not scouted yet — the estate doesn't know how this bush is doing.</p>`
+      : table({ status: chip(k.status), "last seen": `${k.observed_on} (${k.days_ago} days ago)` }));
+    if (hh.observations.length) {
+      h += `<h4>Scouting records</h4>${table(Object.fromEntries(hh.observations.slice(0, 5).map((o) => [o.day,
+        `${o.observer} · ${o.seen}${o.rust_class !== null ? ` · rust ${["none", "light", "moderate", "severe"][o.rust_class]}` : ""}${o.bored_of_30 !== null ? ` · ${o.bored_of_30}/30 bored` : ""}`])))}`;
+    }
+    if (hh.events.length) h += `<h4>Life events</h4>${table(Object.fromEntries(hh.events.map((e) => [e.day, `${e.event} (${e.cause})`])))}`;
+  } else {
+    const t = hh.truth;
+    h += `<h4>Status today</h4>${table({ status: `<span class="badge" style="background:${healthColour(t.health)}">${t.status}</span>`, health: pct(t.health), ...(t.detail || {}) })}`;
+  }
+  return h + sparkline(hh.history);
 }
 
 // --- selection marker, labels, camera flights ----------------------------------------------
@@ -499,7 +636,7 @@ function entityList(container, list) {
 function entityRow(ei) {
   const row = el("div", { className: "ent", dataset: { ei: String(ei) } });
   const label = E.kind[ei] === "plant" ? E.name[ei] : E.name[ei] === E.code[ei] ? "" : E.name[ei];
-  row.innerHTML = `<span>${E.code[ei]}</span><span class="muted">${label}</span>`;
+  row.innerHTML = `<span class="sdot" style="background:${dotColour(ei)}"></span><span>${E.code[ei]}</span><span class="muted">${label}</span>`;
   row.addEventListener("click", () => { select(ei, { fromTree: true }); openDetail(row, ei); });
   return row;
 }
@@ -551,8 +688,7 @@ function renderDetail(d) {
   if (s) h += `<h4>Live · station</h4>${table({ health: badge(s.health), status: s.status, battery: s.battery_v ? `${s.battery_v} V` : "—", "last data": s.age_minutes != null ? `${s.age_minutes} min ago` : "—" })}`;
   if (d.live.readings) h += `<h4>Live · readings</h4>${table(Object.fromEntries(Object.entries(d.live.readings).map(([m, r]) => [m, `${r.value ?? "—"} ${r.unit}${r.quality !== "ok" ? ` ⚠ ${r.quality}` : ""}`])))}`;
   if (d.live.block_conditions) h += `<h4>Live · conditions in ${d.area}</h4>${table(conditions(d.live.block_conditions))}`;
-  if (d.kind === "plant") h += `<p class="note">Per-plant health, pests and growth arrive in the next step.</p>`;
-  return h;
+  return renderHealth(d) + h;
 }
 
 async function fillAreaInfo(box, area) {
@@ -566,7 +702,15 @@ async function fillAreaInfo(box, area) {
   const a = await (await fetch(`/api/area/${area}`)).json();
   box.innerHTML = `<h4>Block</h4>${table({ name: a.name, area: `${a.acres} ac`, slope: a.slope, shade: `${a.shade_pct}%`, elevation: `${a.elevation_m[0]}–${a.elevation_m[1]} m` })}` +
     (a.conditions ? `<h4>Live conditions</h4>${table(conditions(a.conditions))}` : "") +
+    (a.plant_status ? `<h4>Plants · truth</h4>${statusBar(a.plant_status.truth)}<h4>Plants · known to the estate</h4>${statusBar(a.plant_status.known)}` : "") +
     (a.pilot ? "" : "<p class='note'>Simulated at block level for now; individual plants come when the pilot expands.</p>");
+}
+
+function statusBar(counts) {
+  const order = Object.keys(STATUS_COLOUR).filter((k) => counts[k]);
+  const total = order.reduce((s, k) => s + counts[k], 0) || 1;
+  return `<div class="sbar">${order.map((k) => `<span title="${k}: ${counts[k]}" style="flex:${counts[k]};background:${STATUS_COLOUR[k]}"></span>`).join("")}</div>` +
+    `<div class="note">${order.map((k) => `<span class="sdot" style="background:${STATUS_COLOUR[k]}"></span>${k} ${counts[k].toLocaleString()} (${Math.round((100 * counts[k]) / total)}%)`).join(" · ")}</div>`;
 }
 
 function flyToArea(area) {
@@ -622,6 +766,12 @@ $("search").addEventListener("input", (e) => {
 
 function legend(mode) {
   const health = ["ok", "stale", "no data"].map((k) => `<span class="badge" style="background:${HEALTH_COLOUR[k]}">${k}</span>`).join(" ");
+  if ($("show") && $("show").value !== "natural") {
+    const view = $("show").value === "known" ? "known to the estate (scouting)" : "truth (simulator)";
+    const keys = Object.keys(STATUS_COLOUR).filter((k) => $("show").value === "known" || k !== "unknown");
+    $("legend").innerHTML = `<b>Health · ${view}${H ? ` · ${H.day}` : ""}</b> ${keys.map((k) => `<span class="badge" style="background:${STATUS_COLOUR[k]}">${k}</span>`).join(" ")} · lights: <span class="badge" style="background:#3fae5a">good</span> <span class="badge" style="background:#e2a03a">fair</span> <span class="badge" style="background:#d0453a">poor</span>`;
+    return;
+  }
   if (mode === "blocks") { $("legend").innerHTML = `Sensor stations: ${health}`; return; }
   const s = RAMPS[mode].stops;
   $("legend").innerHTML = `${s[0][0]}<span class="ramp" style="background:linear-gradient(90deg,${s.map((x) => x[1]).join(",")})"></span>${s[s.length - 1][0]} ${RAMPS[mode].unit} · Stations: ${health}`;
@@ -646,11 +796,26 @@ function connect() {
     paintStations();
     if ($("ground").value !== "blocks") paintGround();
     if (openAttrs && performance.now() - detailAt > 5000) refreshDetail();
+    const day = new Date(state.as_of).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (day !== healthDay) { healthDay = day; loadHealth(); } // a new estate day: new health picture
   });
   es.onerror = () => { $("live-dot").className = "dot"; $("clock-time").textContent = "reconnecting…"; };
 }
 
 $("ground").addEventListener("change", paintGround);
+function setTrees(on) {
+  $("canopy").checked = on;
+  $("canopy").dispatchEvent(new Event("change"));
+}
+let lastShow = "natural";
+$("show").addEventListener("change", () => {
+  // entering a health view: lower the shade canopy so the coffee's colours show; leaving: restore
+  if (lastShow === "natural" && mode() !== "natural") setTrees(false);
+  if (lastShow !== "natural" && mode() === "natural") setTrees(true);
+  lastShow = mode();
+  const was = H && H.view;
+  if ((mode() === "known") !== (was === "known")) loadHealth(); else paintHealth();
+});
 $("canopy").addEventListener("change", (e) => {
   for (const m of canopy) m.visible = e.target.checked;
   // hidden crowns must not catch clicks either
@@ -680,6 +845,8 @@ async function boot() {
   buildTree();
   wholeEstate();
   $("loading").classList.add("done");
+  await loadHealth();
+  if (PARAMS.get("show")) { $("show").value = PARAMS.get("show"); $("show").dispatchEvent(new Event("change")); }
   if (!PARAMS.has("nolive")) connect(); // ?nolive: for headless screenshots
   if (PARAMS.get("select")) select(E.key.indexOf(PARAMS.get("select")));
   renderer.setAnimationLoop((now) => {

@@ -7,7 +7,8 @@ Endpoints
     GET /api/world                the land: blocks, boundary, water, terrain, buildings
     GET /api/entities             every placed entity (plants, animals, machines, people ...)
     GET /api/entity/{key}         one entity: place, estate record, live picture
-    GET /api/area/{code}          one block / area: description and live conditions
+    GET /api/area/{code}          one block / area: description, live conditions, plant health
+    GET /api/health?view=truth|known   every entity's health/status as of the estate's today
     GET /api/state                the twin's current picture of the estate
     GET /api/history/{sensor}     a sensor's readings up to "now" (raw, or hourly rollup)
     GET /api/stream               server-sent events: the state, pushed as it changes
@@ -29,8 +30,15 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from coffwe.twin.health import IST, area_counts, entity_health, health_payload
 from coffwe.twin.service import TwinService, to_json
-from coffwe.twin.worldstore import area_detail, entities_payload, entity_detail, world_payload
+from coffwe.twin.worldstore import (
+    area_detail,
+    ensure_world,
+    entities_payload,
+    entity_detail,
+    world_payload,
+)
 
 STATIC = Path(__file__).parent / "static"
 TICK_S = 1.0
@@ -43,6 +51,7 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.run = await asyncio.to_thread(service.start)
+        await asyncio.to_thread(ensure_world, db_url)  # re-seeding the DB empties it
         await asyncio.to_thread(service.tick)
 
         async def loop():
@@ -84,22 +93,38 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
     async def entities():
         return await asyncio.to_thread(entities_payload, db_url)
 
+    def live():
+        state = getattr(service, "state", None)
+        return _jsonable(state) if state else None
+
+    def today():
+        return service.estate_now().astimezone(IST).date()
+
+    health_cache: dict = {}
+
+    @app.get("/api/health")
+    async def health(view: str = "truth"):
+        if view not in ("truth", "known"):
+            raise HTTPException(400, "view must be 'truth' or 'known'")
+        day = today()
+        if health_cache.get(view, (None,))[0] != day:  # recompute once per estate day
+            health_cache[view] = (day, await asyncio.to_thread(health_payload, db_url, day, view))
+        return health_cache[view][1]
+
     @app.get("/api/entity/{key}")
     async def entity(key: str):
-        live = (
-            _jsonable(getattr(service, "state", None)) if getattr(service, "state", None) else None
-        )
-        got = await asyncio.to_thread(entity_detail, db_url, key, live)
+        got = await asyncio.to_thread(entity_detail, db_url, key, live())
         if got is None:
             raise HTTPException(404, f"unknown entity {key!r}")
+        got["health"] = await asyncio.to_thread(entity_health, db_url, key, today())
         return got
 
     @app.get("/api/area/{code}")
     async def area(code: str):
-        return area_detail(
-            code,
-            _jsonable(getattr(service, "state", None)) if getattr(service, "state", None) else None,
-        )
+        out = area_detail(code, live())
+        if out.get("name"):  # a block: how its plants are doing, in both views
+            out["plant_status"] = await asyncio.to_thread(area_counts, db_url, code, today())
+        return out
 
     @app.get("/api/state")
     async def state():

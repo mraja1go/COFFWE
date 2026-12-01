@@ -34,6 +34,9 @@ PHYSICS_MODULES = [
     "livestock.py",
     "harvest.py",
     "hydrology.py",
+    "plants.py",
+    "entities.py",
+    "machines.py",
 ]
 STALE_AFTER = timedelta(minutes=45)  # 3 missed 15-minute reports
 LOOKBACK = timedelta(days=3)

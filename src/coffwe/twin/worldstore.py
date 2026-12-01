@@ -66,6 +66,16 @@ def build_world(db_url: str, day: date) -> int:
     return len(rows)
 
 
+def ensure_world(db_url: str) -> int | None:
+    """Build the world if the table is empty or holds another layout version."""
+    with psycopg.connect(db_url) as c:
+        versions = {v for (v,) in c.execute("SELECT DISTINCT layout_version FROM world_entities")}
+        if versions == {LAYOUT_VERSION}:
+            return None
+        day = c.execute("SELECT estate_today()").fetchone()[0]
+    return build_world(db_url, day)
+
+
 def _block_list() -> list[dict]:
     names = {b.code: b for b in BLOCKS}
     out = []

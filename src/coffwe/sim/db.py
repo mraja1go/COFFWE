@@ -274,3 +274,113 @@ def write_machines(session: Session, machines: MachineModel, events_start: date)
     for code, m in machines.machines.items():
         session.execute(update(Asset).where(Asset.id == asset_ids[code]).values(status=m.status))
     return {"asset_events": len(rows)}
+
+
+# --- entity-level state (Phase 4 M2) ---------------------------------------------------
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time(0, 0), tzinfo=IST)
+
+
+def write_entity_states(
+    session: Session,
+    plants,  # coffwe.sim.plants.PlantLayer
+    worker_rows: list[dict],
+    entity_rows: list[dict],
+    events_start: date,
+) -> dict[str, int]:
+    """Plant snapshots, plant events, scouting records and daily entity status.
+
+    Bulk-loaded with COPY (a million plant rows take seconds this way, minutes as INSERTs).
+    Replaces whatever an earlier run left in these tables.
+    """
+    import json
+
+    from coffwe.sim.entities import worker_entity_rows
+
+    raw = session.connection().connection.driver_connection  # the psycopg connection
+    counts = {}
+    with raw.cursor() as cur:
+        cur.execute("TRUNCATE plant_state, plant_events, plant_observations, entity_state")
+
+        n = 0
+        with cur.copy(
+            "COPY plant_state (time, tag, status, health, rust, defoliation, borer, cherry_kg,"
+            " age_years) FROM STDIN"
+        ) as copy:
+            from coffwe.sim.plants import STATUS
+
+            for snap in plants.weekly:
+                if snap["day"] < events_start:
+                    continue  # spin-up: the database never sees it
+                t = _midnight(snap["day"])
+                cols = zip(
+                    plants.tag,
+                    snap["status"],
+                    snap["health"],
+                    snap["rust"],
+                    snap["defoliation"],
+                    snap["borer"],
+                    snap["cherry_kg"],
+                    snap["age"],
+                    strict=True,
+                )
+                for tag, st, h, r, d, b, c, a in cols:
+                    copy.write_row(
+                        (
+                            t,
+                            tag,
+                            STATUS[st],
+                            round(float(h), 3),
+                            round(float(r), 4),
+                            round(float(d), 4),
+                            round(float(b), 4),
+                            round(float(c), 3),
+                            round(float(a), 2),
+                        )
+                    )
+                    n += 1
+        counts["plant_state"] = n
+
+        events = [e for e in plants.events if e["day"] >= events_start]
+        with cur.copy("COPY plant_events (day, tag, event, cause) FROM STDIN") as copy:
+            for e in events:
+                copy.write_row((e["day"], e["tag"], e["event"], e["cause"]))
+        counts["plant_events"] = len(events)
+
+        obs = [o for o in plants.scouting if o["day"] >= events_start]
+        with cur.copy(
+            "COPY plant_observations (day, tag, observer, seen, rust_class, bored_of_30) FROM STDIN"
+        ) as copy:
+            for o in obs:
+                copy.write_row(
+                    (
+                        o["day"],
+                        o["tag"],
+                        o["observer"],
+                        o["seen"],
+                        o["rust_class"],
+                        o["bored_of_30"],
+                    )
+                )
+        counts["plant_observations"] = len(obs)
+
+        rows = [
+            r for r in entity_rows + worker_entity_rows(worker_rows) if r["day"] >= events_start
+        ]
+        with cur.copy(
+            "COPY entity_state (time, entity, status, health, detail) FROM STDIN"
+        ) as copy:
+            for r in rows:
+                copy.write_row(
+                    (
+                        _midnight(r["day"]),
+                        r["entity"],
+                        r["status"],
+                        r["health"],
+                        json.dumps(r["detail"]),
+                    )
+                )
+        counts["entity_state"] = len(rows)
+    return counts

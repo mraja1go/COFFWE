@@ -1,4 +1,4 @@
-# Progress checkpoint — 2026-12-01
+# Progress checkpoint — 2026-12-01 (Phase 4 M2)
 
 Read this first when resuming in a new terminal/session. For the big picture see `README.md`; for the full original roadmap see `docs/plan-phase-0.md`; for the estate itself see `docs/estate-concept.md`.
 
@@ -183,7 +183,22 @@ Read this first when resuming in a new terminal/session. For the big picture see
 - Web app (Three.js 0.160, no build step): 3D terrain, broadleaf forest around the estate; `static/models.js` builds low-poly models from simple shapes merged into one geometry each (coffee bushes with cherries, areca palms with fronds and nut bunches, pepper vines, five shade-tree forms, humped Malnad Gidda cattle and calves, hens, workers by role with pickers' baskets, Newton hives, sensor stations with a health light, every machine by type — pickup, power tiller + trailer, pulper, tanks, washing channel, huller, drying beds, polyhouse, biogas, vermicompost pits, genset, rooftop solar, pump, valves, tools, lab benches — and each building in its own style); tens of thousands of plants via instancing; `/api/*` gzip-compressed; orbit/zoom down to a single bush; click to select; **left navigator** estate → area → category → row/species → entity with attributes inline (no right-hand panel); search; a Trees toggle; ground coloured by block or live soil moisture / leaf wetness / air temperature; station health colours. `?nolive&select=<key>` for screenshots.
 - 272 tests pass.
 
-**Next:** M2 — entity-level state and health (per-plant traits, rust/borer spread between neighbours, mortality/replanting; cow, hive, machine and worker status; entity state history). Then M3 — the live estate service with your policies and direct orders.
+M1 committed and pushed as `cab9339`.
+
+**Phase 4 M2 — entity-level state and health: built 2026-12-01, not yet committed**
+- Your choices: show **both** the simulator's truth and what the estate actually knows (scouting), switchable; the calibrated **block model stays the authority** and plants share out its totals.
+- `sim/plants.py` (`PlantLayer`): all 44,950 plants as numpy arrays. Traits (vigour, age -> yield factor). Daily, per block x variety: when the block's rust / bored-berry share rises, the increase is shared among plants by exposure (sparse distance kernel over infected neighbours: rust ~2.5 m, borer ~4 m, plus background) x susceptibility x room left; when it falls, all scale down (hot spots persist). Cherries = the block's crop shared by yield factor x leaf health. Plants **add up exactly** to the block (rust means, kg of cherry). Mortality (background, defoliation, severe water stress, age), deaths before the day's sharing; replanting of gaps in the monsoon window (15 Jun–31 Jul). Pepper **quick wilt** (soil-borne, waterlogged monsoon soil, spreads vine to vine, mostly fatal); areca **koleroga** fruit rot; storm-felled shade trees. Status: healthy / young / water stress / rust / severe rust / borer / quick wilt / fruit rot / dead.
+- **Scouting** (the estate's knowledge): field workers scout 2 rows per block weekly (Mondays), grade rust 0–3 with human errors (light rust missed 35%, off by one 15%, 2% false alarms), count bored berries in 30 on every 5th bush; 5% of pepper/areca checked; pickers report dead bushes once.
+- `sim/entities.py`: daily status + health for each cow (milking / dry / ill / under treatment), hive (strong / fair / weak / low stores / empty), machine (Weibull reliability from wear; 0 when broken) and **worker** (at work / day off / sick / on leave; activity and location — picking in a block from the harvest book, scouting, field work, or at their workplace).
+- Fixed on the way: the soil model reports FAO-56 Ks (1 = no stress); first wiring read it upside down.
+- Migration `9e99e95304af`: `plant_state` (weekly, hypertable, ~1M rows from the records start), `plant_events`, `plant_observations`, `entity_state` (daily, hypertable); COPY-loaded by `sim run --db`. The twin rebuilds `world_entities` on start if a re-seed emptied it.
+- Twin: `twin/health.py` + `/api/health?view=truth|known` (as of the estate's today), entity health/history/scouting records in `/api/entity/{key}`, plant status counts per block in `/api/area/{code}`.
+- Web app: **Show: Natural / Health · truth / Health · known** — plants coloured by status (trees lowered automatically), unknown plants grey in the known view; status lights over animals, hives, machines, people; workers move to each day's work (or are absent); status dots in the navigator; health panel with a history sparkline, scouting records and life events; truth-vs-known status bars per block.
+- Seed 42 season: rust rises through the monsoon to ~14k bushes in Sept–Oct, borer patches at harvest, ~7% of pepper vines lost to quick wilt, ~0.7%/yr coffee mortality. The dry season shows most coffee water-stressed: that's the soil model's Ks (< 0.35 across unirrigated blocks Feb–Apr) — worth revisiting with irrigation policies in M3.
+- Dev DB clock set to **15 Dec 2026** (mid-harvest) for viewing: `uv run python data/scratch/set_clock.py 2026-12-15T10:00` (scratch helper).
+- 281 tests pass.
+
+**Next:** M3 — the live estate service with your policies and direct orders.
 
 ## Open decisions already made (don't re-ask)
 
