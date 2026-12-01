@@ -14,7 +14,7 @@ See **[docs/estate-concept.md](docs/estate-concept.md)** for the full, finalized
 | 1 | Estate data model (Postgres + Alembic, 23 tables) | done |
 | 2 | Simulation engine (weather → soil → coffee → harvest, livestock, pests, machines) | done |
 | 3 | Live feed (virtual sensors → MQTT → TimescaleDB, Pub/Sub bridge) | done |
-| 4 | Digital twin core + dashboard | next |
+| 4 | The living estate + its digital twin (virtual 3D world, entity tracking, live simulation under your control, physics + ML analytics) | in progress |
 | 5 | AI brains v1 (rule-based) | planned |
 | 6 | AI brains v2 (ML/stats) | planned |
 | 7 | AI brains v3 (LLM/agentic) | planned |
@@ -64,6 +64,13 @@ uv run python -m coffwe.feed validate   # full replay -> docs/phase3-report.md (
 uv run python -m coffwe.feed bridge --dry-run   # MQTT -> GCP Pub/Sub, counting only
 uv run python -m coffwe.feed bridge             # the real thing (5 GiB/month guard)
 uv run python -m coffwe.feed bridge-check       # pull a few envelopes back
+```
+
+Digital twin (3D web app):
+
+```bash
+uv run python -m coffwe.twin build-world   # place every pilot entity (after migrating)
+uv run python -m coffwe.twin serve         # http://127.0.0.1:8000
 ```
 
 ## Task autonomy

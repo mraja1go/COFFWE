@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from coffwe.db.base import Base
@@ -985,3 +986,61 @@ class EstateClock(Base):
     wall_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # real time anchor
     speed: Mapped[float]
     running: Mapped[bool]
+
+
+# --- Digital twin (Phase 4) --------------------------------------------------------
+
+
+class TwinRun(Base):
+    """One start of the twin service. model_fingerprint hashes the simulator's physics
+    code the twin uses; if it changes, the twin re-syncs from scratch."""
+
+    __tablename__ = "twin_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # wall clock
+    model_fingerprint: Mapped[str] = mapped_column(String(64))
+    resynced: Mapped[bool] = mapped_column(server_default="false")
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class TwinState(Base):
+    """The twin's belief about one attribute of one entity at one sim time.
+
+    A TimescaleDB hypertable. `sd` is the twin's uncertainty (NULL = not estimated);
+    `source` says how the belief was formed: 'observed' (last reading), 'estimated'
+    (physics-informed filter), 'forecast', 'model' ...
+    """
+
+    __tablename__ = "twin_state"
+
+    time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    entity: Mapped[str] = mapped_column(String(40), primary_key=True)  # "block:B3", "sensor:..."
+    attribute: Mapped[str] = mapped_column(String(40), primary_key=True)  # "soil_moisture"
+    value: Mapped[float | None]
+    sd: Mapped[float | None]
+    source: Mapped[str] = mapped_column(String(20))
+    age_minutes: Mapped[float | None]  # how old the underlying observation was
+
+
+class WorldEntity(Base):
+    """Where an entity stands in the virtual estate (local metres; z = m a.s.l.).
+
+    `key` is "<kind>:<code>" (e.g. "plant:B3-RB-00147", "animal:C04"); `group_label`
+    is the entity's place in the navigator (e.g. "Coffee row 012"). Rebuilt from code
+    by `python -m coffwe.twin build-world`; `layout_version` says which layout.
+    """
+
+    __tablename__ = "world_entities"
+
+    key: Mapped[str] = mapped_column(String(48), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    code: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(80))
+    area: Mapped[str] = mapped_column(String(12), index=True)
+    group_label: Mapped[str] = mapped_column(String(60))
+    x: Mapped[float]
+    y: Mapped[float]
+    z: Mapped[float]
+    attrs: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    layout_version: Mapped[str] = mapped_column(String(16))

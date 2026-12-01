@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "aiomqtt>=2.5.1",
     "alembic>=1.20.1",
+    "fastapi>=0.165.0",
     "google-cloud-pubsub>=2.44.0",
     "numpy>=2.5.5",
     "paho-mqtt>=2.2.0",
@@ -18,8 +19,10 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
+    "scikit-learn>=1.9.1",
     "scipy>=1.18.1",
     "sqlalchemy>=2.1.9",
+    "uvicorn[standard]>=0.54.0",
 ]
 
 [project.scripts]
@@ -31,6 +34,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "hypothesis>=6.170.17",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

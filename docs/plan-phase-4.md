@@ -1,0 +1,42 @@
+# Phase 4 — The living estate and its digital twin (plan, revised)
+
+_Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. The satellite map is dropped. The estate becomes a **virtual 3D world** where every plant, tree, animal, building, machine and person has a place and a state; the simulator becomes a **live service** that runs continuously like a real estate, under your control; and the twin tracks it entity by entity before the analytics layer is built on top._
+
+## Decisions
+
+| Decision | Choice |
+|---|---|
+| World | **Virtual 3D**, no real maps or imagery. Irregular, natural estate and block boundaries (each block still at its true acreage); procedural hilly terrain from the estate's own elevations (1,200–1,300 m); streams, reservoir, roads, forest buffer |
+| Entities | Every entity placed and tracked: coffee bushes in contour rows, shade trees, pepper vines on their support trees, areca palms, buildings and facilities, machines, cattle, hives, sensor stations, and **people** working in the fields |
+| Rendering | **Three.js** in the browser (instanced meshes handle tens of thousands of plants), fly/zoom from the estate to a single bush |
+| Navigation | No right-hand details panel. A **hierarchical navigator**: estate → block / core → row or area → entity, as drop-downs showing each entity's attributes and health. Picking one flies the camera to it |
+| Plant detail | **Block physics + individual plants**: soil, weather and microclimate per block (shared); per plant its own traits (vigour, age, yield potential), health, rust on its leaves, borers in its berries, ripeness, death and replanting. Rust and borers spread to neighbouring plants |
+| Pilot | **B3, B5, B10 and the central core**, with machines, livestock, hives, sensor stations and workers. ~11,700 individually tracked plants. The other seven blocks keep their block-level simulation and are drawn simplified until we expand |
+| Live estate | The simulator becomes a **service**: it continues from the recorded history into **today, at 1× real time**, speed adjustable (60×, 3600×…), with **checkpoints** so a restart resumes where it stopped. The batch engine stays (same models) for generating many seasons of ML training data |
+| Your control | **Policies** (standing rules: picking days and crews, block priorities, hive harvest interval and minimum stores, irrigation, spray thresholds, feeding, maintenance) **and direct orders** (one-off commands: send a crew to B3 tomorrow, harvest hive HV-07 now, irrigate B5, service the pulper). Every change is logged, takes effect in the live estate, and the twin picks it up from the data |
+| Sensors | The Phase 3 virtual devices go **incremental** (live), feeding MQTT → ingestion → TimescaleDB exactly as before |
+| Analytics | Unchanged in intent (physics-informed estimation, drift/fault diagnosis, classical ML, what-if) — now running on the live estate, after the world and the live service exist |
+
+## Milestones
+
+**M1 — The virtual estate world (pilot).** Organic geometry for the whole estate (true block areas); terrain; placement of every pilot entity with stable IDs and positions stored in Postgres; a 3D web app with the hierarchical navigator and fly-to. Non-pilot blocks drawn as simplified patches.
+
+**M2 — Entity-level state and health.** Per-plant individual traits and health; plant-to-plant spread of rust and borers; mortality and replanting; per-cow, per-hive, per-machine and per-worker status (workers move between sites with their tasks). An entity state history (hypertable) so any entity's health can be followed over time, and shown in the navigator and the 3D view.
+
+**M3 — The live estate service + your controls.** The simulator steps on the estate clock from today, checkpoints and resumes; live sensors publish to MQTT; events go to Postgres as they happen. Policies and direct orders via the API and the web app, with an audit log of every change.
+
+**M4 — The twin on the live estate.** Reconciliation of interventions (it notices irrigation, sprays, harvests, breakdowns, your orders) and physics-informed estimation (Kalman filters around the simulator's own models), entity by entity where observed.
+
+**M5 — Diagnosis.** Sensor drift and faults, station health, entity health alerts; scored against the fault labels.
+
+**M6 — Classical ML.** Yield, rust and borer risk, soil-moisture forecasts, a learned sensor-fault detector — trained on many simulated seasons, evaluated on held-out seeds.
+
+**M7 — What-if.** Fork the twin's current state and try alternatives (your proposed policy change vs the current one) across plausible weather, before applying it to the live estate.
+
+**M8 — Expand and validate.** All ten blocks at entity level; end-to-end validation report; phase complete.
+
+## Done when
+
+- The estate lives continuously; you can watch it in 3D down to a single plant, change how it's run, and see the consequences — and the twin follows.
+- Twin estimates, diagnoses and models are each measured against the truth and reported.
+- Tests pass; `PROGRESS.md` updated; committed and pushed.

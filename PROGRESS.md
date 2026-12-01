@@ -1,4 +1,4 @@
-# Progress checkpoint — 2026-11-27
+# Progress checkpoint — 2026-12-01
 
 Read this first when resuming in a new terminal/session. For the big picture see `README.md`; for the full original roadmap see `docs/plan-phase-0.md`; for the estate itself see `docs/estate-concept.md`.
 
@@ -173,7 +173,17 @@ Read this first when resuming in a new terminal/session. For the big picture see
 
 ## Not done yet — the exact next steps
 
-**Phase 4 — digital twin core + dashboard**, starting with its own planning pass: the twin service mirroring the estate from TimescaleDB + the relational tables "as of" `estate_now()`; an API (FastAPI) and a web dashboard with live charts and the estate map. Open decisions there: twin service shape, how the dashboard gets live updates (polling / server-sent events / websockets), and whether it reads the cloud copy (Pub/Sub) or the local database.
+**Phase 4 — the living estate and its digital twin: in progress.** Plan: `docs/plan-phase-4.md` (revised 2026-12-01 after you reviewed the first, satellite-map version and asked for a virtual 3D estate, entity-level tracking, a hierarchical navigator, and a simulation that lives continuously under your control).
+
+**Phase 4 M1 — the virtual estate world: built 2026-12-01 (all blocks + detailed models), not yet committed**
+- `twin/world.py`: organic block outlines (one smooth domain warp bends every shared edge identically, then widths are corrected until every block is back at its true acreage — 70.0 ac, no overlaps); estate boundary hugging the blocks; streams, reservoir; terrain from the blocks' own elevation ranges (ridge south ~1,300 m, entrance north ~1,200 m) with hillocks and Stream 2's valley. Every building stands on a **level terrace** cut into the slope (footprint + 6 m margin + 8 m apron, smoothstep blend back into the hillside; neighbouring terraces meet in a step), so the ground never cuts through a wall.
+- `twin/placement.py`: every entity placed deterministically — **all ten blocks** (44,950 plants; the first pass was the B3/B5/B10 pilot with 11,710: coffee in contour rows, Arabica on the higher side, areca rows or border, shade trees, every pepper vine on a named support; tags match the database exactly), 10 core buildings, 41 machines/valves, 12 cattle (calves by their mothers), the poultry flock, 24 hives on the ridge fence, 18 sensor stations, 60 workers (pickers in the blocks in season). Machines stand under the open processing shed, on the drying yard, or on the apron in front of their building; the solar array on the store roof.
+- Migration `8bd3239b440f`: `world_entities` (key, kind, area, navigator group, x/y/z, attrs). `python -m coffwe.twin build-world` fills it.
+- API: `/api/world` (land + terrain grid with land classes), `/api/entities`, `/api/entity/{key}` (place + estate record + live picture), `/api/area/{code}`; the old satellite `/api/geometry` is gone. App files served `no-cache`.
+- Web app (Three.js 0.160, no build step): 3D terrain, broadleaf forest around the estate; `static/models.js` builds low-poly models from simple shapes merged into one geometry each (coffee bushes with cherries, areca palms with fronds and nut bunches, pepper vines, five shade-tree forms, humped Malnad Gidda cattle and calves, hens, workers by role with pickers' baskets, Newton hives, sensor stations with a health light, every machine by type — pickup, power tiller + trailer, pulper, tanks, washing channel, huller, drying beds, polyhouse, biogas, vermicompost pits, genset, rooftop solar, pump, valves, tools, lab benches — and each building in its own style); tens of thousands of plants via instancing; `/api/*` gzip-compressed; orbit/zoom down to a single bush; click to select; **left navigator** estate → area → category → row/species → entity with attributes inline (no right-hand panel); search; a Trees toggle; ground coloured by block or live soil moisture / leaf wetness / air temperature; station health colours. `?nolive&select=<key>` for screenshots.
+- 272 tests pass.
+
+**Next:** M2 — entity-level state and health (per-plant traits, rust/borer spread between neighbours, mortality/replanting; cow, hive, machine and worker status; entity state history). Then M3 — the live estate service with your policies and direct orders.
 
 ## Open decisions already made (don't re-ask)
 
@@ -184,3 +194,4 @@ Read this first when resuming in a new terminal/session. For the big picture see
 - Postgres does triple duty: relational now → TimescaleDB (Phase 3) → pgvector (Phase 7), same engine throughout.
 - Classical ML before deep learning (Phase 6), so it's possible to tell whether DL actually helped.
 - Prompt for input liberally — the user explicitly asked to be consulted on real decisions and small distractions, not just big ones.
+- Phase 4 (2026-12-01): virtual 3D estate, no real maps; block physics + individual plants; pilot = B3, B5, B10 + core with machines, livestock, hives, workers; controls = policies + direct orders; live clock = real time from today, speed adjustable, checkpointed.

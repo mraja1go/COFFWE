@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>COFFWE Twin</title>
+  <link rel="stylesheet" href="/static/style.css?v=world-3">
+  <script type="importmap">
+    {"imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">COFFWE <span class="muted">digital twin</span>
+      <span class="pill" title="COFFWE is an imaginary estate; the world is generated, not a real place">virtual estate</span></div>
+    <div id="weather" class="weather"></div>
+    <div class="clock"><span id="live-dot" class="dot"></span><span id="clock-time">connecting…</span>
+      <span id="clock-speed" class="muted"></span></div>
+  </header>
+  <main>
+    <nav id="nav" aria-label="Estate navigator">
+      <div class="nav-top">
+        <input id="search" type="search" placeholder="Find a plant, cow, hive, machine, person…" autocomplete="off">
+        <div id="results"></div>
+      </div>
+      <div id="tree"></div>
+    </nav>
+    <section id="view">
+      <canvas id="scene"></canvas>
+      <div id="labels"></div>
+      <div class="toolbar">
+        <label>Ground <select id="ground">
+          <option value="blocks">Blocks</option>
+          <option value="soil_moisture">Soil moisture</option>
+          <option value="leaf_wetness">Leaf wetness</option>
+          <option value="air_temperature">Air temperature</option>
+        </select></label>
+        <label title="Hide shade trees and palms to see the coffee beneath"><input id="canopy" type="checkbox" checked> Trees</label>
+        <button id="reset" type="button">Whole estate</button>
+        <button id="toggle-nav" type="button" class="mobile-only">Navigator</button>
+      </div>
+      <div id="legend" class="legend"></div>
+      <div id="hint" class="hint">Drag to orbit · right-drag to pan · scroll to zoom · click anything</div>
+      <div id="loading" class="loading">Building the estate…</div>
+    </section>
+  </main>
+  <script type="module" src="/static/app.js?v=world-3"></script>
+</body>
+</html>
