@@ -1,0 +1,134 @@
+{
+ "asset_daily": {
+  "rows": 19885,
+  "sha256": "2c6fc5f0dce5f3e2c08ccabdb741eb014e32e4ea302a91525b1acb24ac40abc6"
+ },
+ "asset_events": {
+  "rows": 22,
+  "sha256": "2cd1ab0405cb7cd071771788e164eb4e216730760fbea33970839760c80e1680"
+ },
+ "bee_colonies": {
+  "rows": 26,
+  "sha256": "16059c9ab958760f1c48fbf4ef0b2a1d6b478bb469ea01730131ac8c3d85c632"
+ },
+ "block_hourly": {
+  "rows": 116400,
+  "sha256": "21957e9b28315ec3b24322cc8af6547dcb599829798347530f7645f3126161aa"
+ },
+ "cattle_breeding_events": {
+  "rows": 23,
+  "sha256": "f4161d1ed066558f276a36d76fed08f0c0c8aec5deeee0d990743312fd71e4cf"
+ },
+ "cattle_health_events": {
+  "rows": 128,
+  "sha256": "f2007d536a23c61b7e478605553df7263d55b6ea81ec3d7b5ff3d108aa3aac18"
+ },
+ "coffee_blossoms": {
+  "rows": 58,
+  "sha256": "a4b80f9f9d0474bd71c40ccf136cf5b2f80f2b08b8063b9e03c836dcb3f512a7"
+ },
+ "coffee_daily": {
+  "rows": 7275,
+  "sha256": "94c5d6466f86bcbd13161d0e52060697be33d40bbfa1734dcc279e6a358d7e4a"
+ },
+ "elephant_visits": {
+  "rows": 22,
+  "sha256": "b0b4885b26e290d930a5ed59799e7c688b2311f997593a0608ac91dc3efb16cc"
+ },
+ "entity_daily": {
+  "rows": 12228,
+  "sha256": "149254ee452e7e2b297e45b3c8119b68812550647598f8826a326364d83286cc"
+ },
+ "fertilizer_log": {
+  "rows": 60,
+  "sha256": "9da136467534dbbcc40702bdb74128e013b560f225dc453a103ad9a16d886541"
+ },
+ "harvest_batches": {
+  "rows": 668,
+  "sha256": "55b46315a7838ce1272451bbc845b74a886e6d9f13ba5d009f4f46da09188aee"
+ },
+ "harvest_daily": {
+  "rows": 668,
+  "sha256": "7fdee8ba2217d75ee6c1b907a69fd62710fbdb4437f3910020d188a7b4d93a76"
+ },
+ "harvest_picks": {
+  "rows": 2885,
+  "sha256": "4d4bc2383075b5a0d8985064375533dcedac1dd8659172a363c5632d0ef26211"
+ },
+ "herd_daily": {
+  "rows": 2023,
+  "sha256": "2208f25a8e945d203f98dcf329f4b8fe3de6b51a5f895a89533541bb10acebea"
+ },
+ "hive_daily": {
+  "rows": 3616,
+  "sha256": "6a703139c56febde3f4ce3c036f4fa8131a26901a30b1bcab79da12cdb441e3d"
+ },
+ "honey_harvests": {
+  "rows": 46,
+  "sha256": "50b0f2aab2b9dd562c74129b158a8da23919fa04c9b913d24a564c7fb60140d9"
+ },
+ "inventory_movements": {
+  "rows": 323,
+  "sha256": "a4ca08ad88a43359fc087b43a5e98ddd4598735f0882bf6de2488c91ee4122a3"
+ },
+ "ipm_log": {
+  "rows": 73,
+  "sha256": "17434e4dcc7fea02f5b797cc35bd05159353e33924fd4a5a836df93bace0bf9b"
+ },
+ "irrigation_log": {
+  "rows": 28,
+  "sha256": "e53b51c08041ac34343a2df79737b2e50a42495eacdfc248ad74507980ef09a9"
+ },
+ "milkings": {
+  "rows": 1132,
+  "sha256": "df9c93781aa4370180eb8ae32655fdaceee3f9132dd23c90a54e4026b50906f4"
+ },
+ "nutrient_weekly": {
+  "rows": 690,
+  "sha256": "369c91318589646de57bbf9233c31dfa91b0892dc6838d451159c0d9be40f439"
+ },
+ "organics_log": {
+  "rows": 10,
+  "sha256": "ee95cd8fee354d2b36ff20ae18cc3a40bdb0a5269083371fe008aa331fc44919"
+ },
+ "pest_daily": {
+  "rows": 7275,
+  "sha256": "e27ac1adfb112817585fb2c5a767be056275ef15cf4c2fa8007aa56c964d63f2"
+ },
+ "plant_events": {
+  "rows": 719,
+  "sha256": "427877650d2b2b34c58d4d05964c3550af8ab59bcba4fa9d9775436fb55d4b49"
+ },
+ "plant_weekly": {
+  "rows": 3146500,
+  "sha256": "fe85d3400358e12885fe154a844f1b570a04ca0b924f52093938deffc71bfe58"
+ },
+ "scouting_log": {
+  "rows": 42554,
+  "sha256": "5599e275a961022d4d76b7533756f2693c016737ffbe4f1759820c6d0e8e26ad"
+ },
+ "soil_tests": {
+  "rows": 20,
+  "sha256": "2adb26b2e0f995eef19e8c1a994b2482e8ef2f98227350f32124329fd2645731"
+ },
+ "trap_counts": {
+  "rows": 690,
+  "sha256": "9e7ce8aa07fff407bdb746e36042bf033781ec8c688b6998a1acc21d2bc4a485"
+ },
+ "water_hourly": {
+  "rows": 11640,
+  "sha256": "b6c84bfaafdf52c3322eb709e750d392849422d56817862b2efb43077407b781"
+ },
+ "weather_hourly": {
+  "rows": 11640,
+  "sha256": "0d3860a615d35447a5e5580d29ca39aceb95959a291affae05c900b66dde4b63"
+ },
+ "wildlife_hourly": {
+  "rows": 46560,
+  "sha256": "136fcaafc12a201c3698ae94208367146a86e02675f6109ac9316f83b1e95d35"
+ },
+ "worker_daily": {
+  "rows": 12675,
+  "sha256": "f67368a0ceccea3a6e7052654d3ea1dd120dce0bfc6727b07d1dde46470c64cc"
+ }
+}

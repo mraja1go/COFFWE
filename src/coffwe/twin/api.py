@@ -13,6 +13,8 @@ Endpoints
     GET /api/history/{sensor}     a sensor's readings up to "now" (raw, or hourly rollup)
     GET /api/stream               server-sent events: the state, pushed as it changes
     GET /api/twin                 twin run info (model fingerprint, re-sync)
+    GET /api/estate               the living estate: clock, how far it has simulated
+    POST /api/estate/clock        {"speed": 60} / {"running": false}: run it faster, pause
 
 A background task ticks the twin once a (real) second; every endpoint answers "as of"
 the estate clock, never the wall clock.
@@ -21,7 +23,7 @@ the estate clock, never the wall clock.
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -42,10 +44,12 @@ from coffwe.twin.worldstore import (
 
 STATIC = Path(__file__).parent / "static"
 TICK_S = 1.0
+LIVE_TICK_S = 0.5
 RAW_HISTORY_MAX = timedelta(days=4)  # beyond this, serve the hourly rollup
 
 
-def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
+def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
+    """`live`: a coffwe.live.service.LiveEstate to run alongside the twin (optional)."""
     service = TwinService(db_url)
 
     @asynccontextmanager
@@ -62,9 +66,20 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
                 except psycopg.Error:
                     pass  # a database hiccup shouldn't kill the twin; try next tick
 
-        task = asyncio.create_task(loop())
+        async def live_loop():  # the estate itself: simulate whatever hours the clock passed
+            while True:
+                try:
+                    await asyncio.to_thread(live.tick)
+                except Exception as exc:  # keep the estate alive; report, retry next tick
+                    print(f"live estate tick failed: {exc!r}")
+                await asyncio.sleep(LIVE_TICK_S)
+
+        tasks = [asyncio.create_task(loop())]
+        if live is not None:
+            tasks.append(asyncio.create_task(live_loop()))
         yield
-        task.cancel()
+        for t in tasks:
+            t.cancel()
 
     app = FastAPI(title="COFFWE digital twin", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -93,7 +108,7 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
     async def entities():
         return await asyncio.to_thread(entities_payload, db_url)
 
-    def live():
+    def live_state():
         state = getattr(service, "state", None)
         return _jsonable(state) if state else None
 
@@ -113,7 +128,7 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
 
     @app.get("/api/entity/{key}")
     async def entity(key: str):
-        got = await asyncio.to_thread(entity_detail, db_url, key, live())
+        got = await asyncio.to_thread(entity_detail, db_url, key, live_state())
         if got is None:
             raise HTTPException(404, f"unknown entity {key!r}")
         got["health"] = await asyncio.to_thread(entity_health, db_url, key, today())
@@ -121,10 +136,116 @@ def create_app(db_url: str, tick_s: float = TICK_S) -> FastAPI:
 
     @app.get("/api/area/{code}")
     async def area(code: str):
-        out = area_detail(code, live())
+        out = area_detail(code, live_state())
         if out.get("name"):  # a block: how its plants are doing, in both views
             out["plant_status"] = await asyncio.to_thread(area_counts, db_url, code, today())
         return out
+
+    # --- the living estate (only when running under `python -m coffwe.live`) ----------
+
+    @app.get("/api/estate")
+    async def estate_status():
+        if live is None:
+            return {"live": False}
+        return {"live": True, **live.status()}
+
+    @app.post("/api/estate/clock")
+    async def estate_clock(body: dict):
+        if live is None:
+            raise HTTPException(
+                409, "the estate isn't running live (start: python -m coffwe.live run)"
+            )
+        try:
+            out = await asyncio.to_thread(
+                live.set_clock, speed=body.get("speed"), running=body.get("running")
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        service.tick()  # the twin sees the new clock straight away
+        return out
+
+    # --- your controls: Nature (simulator) and Manage (the estate's management) ----------
+
+    def need_live():
+        if live is None:
+            raise HTTPException(409, "the estate isn't running live (python -m coffwe.live run)")
+
+    @app.get("/api/estate/controls")
+    async def list_controls():
+        need_live()
+        from coffwe.sim.controls import SCENARIOS
+        from coffwe.sim.estate import OUTBREAKS
+
+        return {
+            "controls": live.controls(),
+            "scenarios": {k: {"about": v[0], "days": v[2]} for k, v in SCENARIOS.items()},
+            "outbreaks": {
+                k: {"plants": list(v[0]), "radius_m": v[1], "severity": v[2]}
+                for k, v in OUTBREAKS.items()
+            },
+            "estate_now": live.s.estate.now.isoformat(),
+        }
+
+    @app.get("/api/estate/policies")
+    async def policies():
+        need_live()
+        return {"groups": live.policies()}
+
+    @app.get("/api/agents")
+    async def agents(ahead_min: int = 30, view: str = "truth"):
+        """People, cattle and vehicles: view=truth (the simulator's tracks around now) or
+        view=known (what the badges, GPS units and collars have reported, twin side)."""
+        if view == "known":
+            from coffwe.twin.tracking import known_positions
+
+            now = service.estate_now()
+            return {
+                "now_ms": int(now.timestamp() * 1000),
+                "known": await asyncio.to_thread(known_positions, db_url, now),
+            }
+        if live is None:
+            return {"agents": []}
+        return await asyncio.to_thread(live.agents, 3, max(5, min(ahead_min, 120)))
+
+    @app.get("/api/estate/fertilizer")
+    async def fertilizer():
+        need_live()
+        return live.fertilizer()
+
+    @app.get("/api/advisor")
+    async def advisor():
+        """Recommended actions from what the estate knows, as of today (twin side)."""
+        from coffwe.twin.advisor import recommendations
+
+        day = today()
+        return {
+            "day": day.isoformat(),
+            "recommendations": await asyncio.to_thread(recommendations, db_url, day),
+        }
+
+    @app.post("/api/estate/controls")
+    async def add_control(body: dict):
+        need_live()
+        start = body.get("start")
+        try:
+            return await asyncio.to_thread(
+                live.add_control,
+                body["kind"],
+                body.get("params", {}),
+                datetime.fromisoformat(start) if start else None,
+                body.get("days"),
+                body.get("note", ""),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.delete("/api/estate/controls/{cid}")
+    async def cancel_control(cid: int):
+        need_live()
+        try:
+            return await asyncio.to_thread(live.cancel_control, cid)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/state")
     async def state():

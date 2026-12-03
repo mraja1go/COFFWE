@@ -431,6 +431,8 @@ INVENTORY_ITEMS: list[InventoryItemSpec] = [
     InventoryItemSpec("NPK-LEGACY", "NPK 17:17:17 (legacy, phasing out)", "fertilizer", "kg", "STORE", None, D(350)),
     InventoryItemSpec("ROCK-PHOS", "Rock phosphate", "fertilizer", "kg", "STORE", D(200), D(800)),
     InventoryItemSpec("DOLOMITE", "Dolomite lime", "fertilizer", "kg", "STORE", D(300), D(1500)),
+    InventoryItemSpec("MOP", "Muriate of potash", "fertilizer", "kg", "STORE", None, D(500)),
+    InventoryItemSpec("NEEM-CAKE", "Neem cake", "fertilizer", "kg", "STORE", None, D(1000)),
     InventoryItemSpec("NEEM-OIL", "Neem oil botanical spray", "biocontrol", "L", "LAB", D(20), D(60)),
     InventoryItemSpec("BEAUVERIA", "Beauveria bassiana formulation", "biocontrol", "kg", "LAB", D(5), D(25)),
     InventoryItemSpec("CU-SULPHATE", "Copper sulphate (Bordeaux)", "biocontrol", "kg", "LAB", D(10), D(40)),

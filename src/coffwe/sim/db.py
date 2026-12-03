@@ -31,6 +31,7 @@ from coffwe.db.models import (
     Milking,
     NectarFlow,
     Queen,
+    SoilTest,
     Species,
     Worker,
 )
@@ -295,92 +296,310 @@ def write_entity_states(
     Bulk-loaded with COPY (a million plant rows take seconds this way, minutes as INSERTs).
     Replaces whatever an earlier run left in these tables.
     """
+    raw = session.connection().connection.driver_connection  # the psycopg connection
+    with raw.cursor() as cur:
+        cur.execute("TRUNCATE plant_state, plant_events, plant_observations, entity_state")
+        return _copy_entity_states(
+            cur, plants, worker_rows, entity_rows, lambda d: d >= events_start
+        )
+
+
+def _copy_entity_states(cur, plants, worker_rows, entity_rows, wanted) -> dict[str, int]:
+    """COPY the plant snapshots / events / observations and entity rows whose day is wanted."""
     import json
 
     from coffwe.sim.entities import worker_entity_rows
+    from coffwe.sim.plants import STATUS
 
-    raw = session.connection().connection.driver_connection  # the psycopg connection
-    counts = {}
-    with raw.cursor() as cur:
-        cur.execute("TRUNCATE plant_state, plant_events, plant_observations, entity_state")
-
-        n = 0
-        with cur.copy(
-            "COPY plant_state (time, tag, status, health, rust, defoliation, borer, cherry_kg,"
-            " age_years) FROM STDIN"
-        ) as copy:
-            from coffwe.sim.plants import STATUS
-
-            for snap in plants.weekly:
-                if snap["day"] < events_start:
-                    continue  # spin-up: the database never sees it
-                t = _midnight(snap["day"])
-                cols = zip(
-                    plants.tag,
-                    snap["status"],
-                    snap["health"],
-                    snap["rust"],
-                    snap["defoliation"],
-                    snap["borer"],
-                    snap["cherry_kg"],
-                    snap["age"],
-                    strict=True,
-                )
-                for tag, st, h, r, d, b, c, a in cols:
-                    copy.write_row(
-                        (
-                            t,
-                            tag,
-                            STATUS[st],
-                            round(float(h), 3),
-                            round(float(r), 4),
-                            round(float(d), 4),
-                            round(float(b), 4),
-                            round(float(c), 3),
-                            round(float(a), 2),
-                        )
-                    )
-                    n += 1
-        counts["plant_state"] = n
-
-        events = [e for e in plants.events if e["day"] >= events_start]
-        with cur.copy("COPY plant_events (day, tag, event, cause) FROM STDIN") as copy:
-            for e in events:
-                copy.write_row((e["day"], e["tag"], e["event"], e["cause"]))
-        counts["plant_events"] = len(events)
-
-        obs = [o for o in plants.scouting if o["day"] >= events_start]
-        with cur.copy(
-            "COPY plant_observations (day, tag, observer, seen, rust_class, bored_of_30) FROM STDIN"
-        ) as copy:
-            for o in obs:
+    counts = {"plant_state": 0}
+    with cur.copy(
+        "COPY plant_state (time, tag, status, health, rust, defoliation, borer, cherry_kg,"
+        " age_years) FROM STDIN"
+    ) as copy:
+        for snap in plants.weekly:
+            if not wanted(snap["day"]):
+                continue  # e.g. spin-up: the database never sees it
+            t = _midnight(snap["day"])
+            cols = zip(
+                plants.tag,
+                snap["status"],
+                snap["health"],
+                snap["rust"],
+                snap["defoliation"],
+                snap["borer"],
+                snap["cherry_kg"],
+                snap["age"],
+                strict=True,
+            )
+            for tag, st, h, r, d, b, c, a in cols:
                 copy.write_row(
                     (
-                        o["day"],
-                        o["tag"],
-                        o["observer"],
-                        o["seen"],
-                        o["rust_class"],
-                        o["bored_of_30"],
+                        t,
+                        tag,
+                        STATUS[st],
+                        round(float(h), 3),
+                        round(float(r), 4),
+                        round(float(d), 4),
+                        round(float(b), 4),
+                        round(float(c), 3),
+                        round(float(a), 2),
                     )
                 )
-        counts["plant_observations"] = len(obs)
+                counts["plant_state"] += 1
 
-        rows = [
-            r for r in entity_rows + worker_entity_rows(worker_rows) if r["day"] >= events_start
-        ]
-        with cur.copy(
-            "COPY entity_state (time, entity, status, health, detail) FROM STDIN"
-        ) as copy:
-            for r in rows:
-                copy.write_row(
-                    (
-                        _midnight(r["day"]),
-                        r["entity"],
-                        r["status"],
-                        r["health"],
-                        json.dumps(r["detail"]),
-                    )
+    events = [e for e in plants.events if wanted(e["day"])]
+    with cur.copy("COPY plant_events (day, tag, event, cause) FROM STDIN") as copy:
+        for e in events:
+            copy.write_row((e["day"], e["tag"], e["event"], e["cause"]))
+    counts["plant_events"] = len(events)
+
+    obs = [o for o in plants.scouting if wanted(o["day"])]
+    with cur.copy(
+        "COPY plant_observations (day, tag, observer, seen, rust_class, bored_of_30) FROM STDIN"
+    ) as copy:
+        for o in obs:
+            copy.write_row(
+                (o["day"], o["tag"], o["observer"], o["seen"], o["rust_class"], o["bored_of_30"])
+            )
+    counts["plant_observations"] = len(obs)
+
+    rows = [r for r in entity_rows + worker_entity_rows(worker_rows) if wanted(r["day"])]
+    with cur.copy("COPY entity_state (time, entity, status, health, detail) FROM STDIN") as copy:
+        for r in rows:
+            copy.write_row(
+                (
+                    _midnight(r["day"]),
+                    r["entity"],
+                    r["status"],
+                    r["health"],
+                    json.dumps(r["detail"]),
                 )
-        counts["entity_state"] = len(rows)
+            )
+    counts["entity_state"] = len(rows)
     return counts
+
+
+def write_soil_tests(session: Session, tests: list[dict], wanted) -> dict[str, int]:
+    blocks = _codes(session, Block)
+    rows = [
+        {
+            "tested_on": t["day"],
+            "block_id": blocks[t["block_code"]],
+            "n_kg_ha": t["n_kg_ha"],
+            "p_kg_ha": t["p_kg_ha"],
+            "k_kg_ha": t["k_kg_ha"],
+            "ph": t["ph"],
+            "reason": t["by"],
+        }
+        for t in tests
+        if wanted(t["day"])
+    ]
+    if rows:
+        session.execute(insert(SoilTest), rows)
+    return {"soil_tests": len(rows)}
+
+
+# --- the live estate: one finished day at a time -----------------------------------------
+
+
+class LiveWriter:
+    """Writes each finished day of a live estate into Postgres, as it happens.
+
+    Most of a day is new rows (picks, milkings, events, scouting, entity status). A few
+    records *change* after they were written -- a harvest batch moves from received to
+    pulped, dried, stored, dispatched; a colony ends; a queen is replaced; a machine
+    breaks down -- so those are updated.
+    """
+
+    def __init__(self) -> None:
+        self.batch_state: dict[str, tuple] = {}
+
+    def remember(self, estate) -> None:
+        """After writing the history in bulk: remember what the database now holds."""
+        self.batch_state = {b.code: (b.status, b.output_kg) for b in estate.harvest.batches}
+
+    def write_day(self, session: Session, estate, day: date) -> dict[str, int]:
+        harvest = estate.harvest
+        counts = write_events(
+            session,
+            [b for b in harvest.batches if b.harvested_on == day],
+            [m for m in harvest.ledger.movements if m.day == day],
+            day,
+        )
+        updated = 0
+        for b in harvest.batches:
+            now = (b.status, b.output_kg)
+            if b.code in self.batch_state and self.batch_state[b.code] != now:
+                session.execute(
+                    update(HarvestBatch)
+                    .where(HarvestBatch.code == b.code)
+                    .values(status=b.status, output_kg=b.output_kg)
+                )
+                updated += 1
+            self.batch_state[b.code] = now
+        counts["batches_updated"] = updated
+        if estate.cattle is not None and estate.bees is not None:
+            counts |= write_livestock_day(session, estate.cattle, estate.bees, day)
+        counts |= write_machines_day(session, estate.machines, day)
+        if getattr(estate, "nutrients", None) is not None:
+            counts |= write_soil_tests(session, estate.nutrients.tests, lambda d: d == day)
+        raw = session.connection().connection.driver_connection
+        with raw.cursor() as cur:
+            counts |= _copy_entity_states(
+                cur, estate.plants, estate.worker_rows, estate.entity_rows, lambda d: d == day
+            )
+        return counts
+
+
+def write_machines_day(session: Session, machines: MachineModel, day: date) -> dict[str, int]:
+    asset_ids = _codes(session, Asset)
+    rows = [
+        {
+            "asset_id": asset_ids[e["asset_code"]],
+            "occurred_on": e["day"],
+            "event_type": e["event_type"],
+            "usage_since_service": e["usage_since_service"],
+            "usage_unit": e["usage_unit"],
+            "notes": e["notes"],
+        }
+        for e in machines.events
+        if e["day"] == day
+    ]
+    if rows:
+        session.execute(insert(AssetEvent), rows)
+    for code, m in machines.machines.items():
+        session.execute(update(Asset).where(Asset.id == asset_ids[code]).values(status=m.status))
+    return {"asset_events": len(rows)}
+
+
+def write_livestock_day(
+    session: Session, cattle: CattleModel, bees: BeeModel, day: date
+) -> dict[str, int]:
+    """One day of herd and apiary records (calves first, so their ids exist)."""
+    herd_group = session.scalar(select(LivestockGroup.id).where(LivestockGroup.code == "COWS"))
+    keeper = session.scalar(select(Worker.id).where(Worker.code == BEEKEEPER_CODE))
+    animal_ids = _codes(session, Cattle)
+    calves = sorted(
+        (a for a in cattle.herd.values() if a.is_new and a.code not in animal_ids),
+        key=lambda a: a.born_on,
+    )
+    for a in calves:
+        animal_ids[a.code] = session.scalar(
+            insert(Cattle)
+            .values(
+                code=a.code,
+                name=a.name,
+                sex=a.sex,
+                breed=a.breed,
+                born_on=a.born_on,
+                origin="born_on_estate",
+                dam_id=animal_ids[a.dam_code],
+                sire_id=animal_ids[a.sire_code],
+                group_id=herd_group,
+            )
+            .returning(Cattle.id)
+        )
+    health = [
+        {
+            "cattle_id": animal_ids[h["cattle_code"]],
+            "occurred_on": h["day"],
+            **{k: v for k, v in h.items() if k not in ("cattle_code", "day")},
+        }
+        for h in cattle.health
+        if h["day"] == day
+    ]
+    breeding = [
+        {
+            "cow_id": animal_ids[b["cow_code"]],
+            "occurred_on": b["day"],
+            "event_type": b["event_type"],
+            "sire_id": animal_ids.get(b["sire_code"]),
+            "calf_id": animal_ids.get(b["calf_code"]),
+            "pregnant": b["pregnant"],
+            "notes": b["notes"],
+        }
+        for b in cattle.breeding
+        if b["day"] == day
+    ]
+    milkings = [
+        {
+            "cattle_id": animal_ids[m["cattle_code"]],
+            "milked_on": m["day"],
+            "session": m["session"],
+            "litres": m["litres"],
+            "fat_pct": m["fat_pct"],
+            "milked_by_id": keeper,
+        }
+        for m in cattle.milkings
+        if m["day"] == day
+    ]
+    for model, rows in (
+        (CattleHealthEvent, health),
+        (CattleBreedingEvent, breeding),
+        (Milking, milkings),
+    ):
+        if rows:
+            session.execute(insert(model), rows)
+
+    hive_ids, flow_ids = _codes(session, Hive), _codes(session, NectarFlow)
+    honey = [
+        {
+            "hive_id": hive_ids[h["hive_code"]],
+            "flow_id": flow_ids.get(h["flow_code"]),
+            "harvested_on": h["day"],
+            "frames_extracted": h["frames_extracted"],
+            "honey_kg": h["honey_kg"],
+            "moisture_pct": h["moisture_pct"],
+            "harvested_by_id": keeper,
+        }
+        for h in bees.harvests
+        if h["day"] == day
+    ]
+    if honey:
+        session.execute(insert(HoneyHarvest), honey)
+    for c in bees.colonies:
+        hive_id = hive_ids[c.hive_code]
+        colony_id = session.scalar(
+            select(BeeColony.id).where(
+                BeeColony.hive_id == hive_id, BeeColony.established_on == c.established_on
+            )
+        )
+        if colony_id is None:  # a colony that arrived today (swarm, split, purchase)
+            colony_id = session.scalar(
+                insert(BeeColony)
+                .values(
+                    hive_id=hive_id,
+                    origin=c.origin,
+                    established_on=c.established_on,
+                    ended_on=c.ended_on,
+                    end_reason=c.end_reason,
+                )
+                .returning(BeeColony.id)
+            )
+        elif c.ended_on == day:
+            session.execute(
+                update(BeeColony)
+                .where(BeeColony.id == colony_id)
+                .values(ended_on=c.ended_on, end_reason=c.end_reason)
+            )
+        for origin, since, until in [*c.old_queens, (c.queen_origin, c.queen_since, None)]:
+            existing = session.scalar(
+                select(Queen.id).where(Queen.colony_id == colony_id, Queen.introduced_on == since)
+            )
+            if existing is None:
+                session.execute(
+                    insert(Queen).values(
+                        colony_id=colony_id, origin=origin, introduced_on=since, replaced_on=until
+                    )
+                )
+            elif until == day:
+                session.execute(update(Queen).where(Queen.id == existing).values(replaced_on=until))
+    living = {c.hive_code for c in bees.living()}
+    for code, hid in hive_ids.items():
+        session.execute(update(Hive).where(Hive.id == hid).values(super_count=int(code in living)))
+    return {
+        "milkings": len(milkings),
+        "cattle_health_events": len(health),
+        "honey_harvests": len(honey),
+        "new_calves": len(calves),
+    }

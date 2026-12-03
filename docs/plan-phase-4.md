@@ -23,7 +23,15 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 
 **M2 — Entity-level state and health.** Per-plant individual traits and health; plant-to-plant spread of rust and borers; mortality and replanting; per-cow, per-hive, per-machine and per-worker status (workers move between sites with their tasks). An entity state history (hypertable) so any entity's health can be followed over time, and shown in the navigator and the 3D view.
 
-**M3 — The live estate service + your controls.** The simulator steps on the estate clock from today, checkpoints and resumes; live sensors publish to MQTT; events go to Postgres as they happen. Policies and direct orders via the API and the web app, with an audit log of every change.
+**M3 — The live estate service + your controls.** (expanded 2026-12-02)
+- *M3a* steppable `Estate` (hour by hour), checkpoint/resume, live service on the estate clock writing each day to Postgres. **Done.**
+- *M3b* live sensors: stateful devices -> MQTT -> ingestion, 2 h lookahead. **Done.**
+- *M3c Nature panel (simulator side) — done:* live weather sliders (temperature, rain, cloud/sunshine, wind, humidity), scenario presets (drought, failed monsoon, heavy monsoon/cloudburst, heat wave, storm, unseasonal harvest rain), climate shift, weather calendar; **introduce pests and diseases** (leaf rust, berry borer, white stem borer, pepper quick wilt, areca koleroga, mould on the drying yard) at a block or a spot.
+- *M3c Manage panel (twin side):* standing **policies** — harvest & workers, water (incl. dry-season irrigation limited by the reservoir), pests & disease, hives & cattle, and a **fertilizer calendar** (with a soil-nutrient model and soil tests); one-off **orders** — irrigate/spray a block, picking crews, hive actions, service/repair machines, replant gaps.
+- *M3c Advisor:* an agronomy & fertilizer **knowledge base** and rules that turn what the estate knows (scouting, sensors, soil tests, records) into recommended actions you can accept as orders — the seed of Phase 5's rule-based brains.
+- Every control is logged (audit trail) and is a no-op by default (the regression fingerprints prove the baseline is unchanged).
+- *M3d* weather you can see: sun and day/night on the estate clock, clouds, rain, wind in the trees. **Done.**
+- *M3e* the working estate (live only): full agent simulation — workers walking a path network and doing their jobs (pickers decide the harvest basket by basket), cattle, hens, vehicles, elephants at the fence; workers' live day in the navigator; trackers (badges + gateways, vehicle GPS, cow collars → MQTT → `tracker_pings`) as the twin's *known* positions, switchable with truth; live sensor readings per station; wet ground, mist, lightning, sprinklers. **Done.**
 
 **M4 — The twin on the live estate.** Reconciliation of interventions (it notices irrigation, sprays, harvests, breakdowns, your orders) and physics-informed estimation (Kalman filters around the simulator's own models), entity by entity where observed.
 

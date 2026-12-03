@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from sqlalchemy import func, select
 
-from coffwe.estate_data import SEASON_END, SEASON_START, worker_specs
+from coffwe.estate_data import INVENTORY_ITEMS, SEASON_END, SEASON_START, worker_specs
 from coffwe.sim import engine
 from coffwe.sim.harvest import (
     DRYING_DAYS_NEEDED,
@@ -187,5 +187,5 @@ def test_run_writes_events_to_postgres(db_run, test_db):
             == store.db_counts["harvest_picks"]
         )
         assert s.scalar(select(func.count()).select_from(InventoryMovement)) == (
-            23 + store.db_counts["inventory_movements"]  # opening balances + simulated
+            len(INVENTORY_ITEMS) + store.db_counts["inventory_movements"]  # openings + simulated
         )

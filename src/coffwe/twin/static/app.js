@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=health-1";
+import * as models from "./models.js?v=extras-1";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -32,7 +32,8 @@ controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.48;
 controls.minDistance = 2;
 controls.maxDistance = 2600;
-scene.add(new THREE.HemisphereLight(0xf0f7ff, 0x445536, 1.15));
+const hemi = new THREE.HemisphereLight(0xf0f7ff, 0x445536, 1.15);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff6e0, 1.5);
 sun.position.set(-400, 600, 250);
 scene.add(sun);
@@ -44,6 +45,218 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
+
+// --- weather you can see: sun, sky, clouds, rain, wind (from the twin's sensors) -------------
+
+// Trees sway: the vertex shader pushes each vertex sideways in proportion to its height,
+// with the wind speed and a phase that differs from tree to tree.
+const windU = { uTime: { value: 0 }, uWind: { value: 0.3 } };
+const SWAY = models.SOLID.clone();
+SWAY.onBeforeCompile = (shader) => {
+  shader.uniforms.uTime = windU.uTime;
+  shader.uniforms.uWind = windU.uWind;
+  shader.vertexShader = "uniform float uTime;\nuniform float uWind;\n" + shader.vertexShader.replace(
+    "#include <begin_vertex>",
+    `#include <begin_vertex>
+    #ifdef USE_INSTANCING
+      float h = max(position.y, 0.0);
+      float ph = instanceMatrix[3][0] * 0.13 + instanceMatrix[3][2] * 0.07;
+      float gust = 0.6 + 0.4 * sin(uTime * 0.31 + ph * 0.5);
+      transformed.x += sin(uTime * 1.7 + ph) * uWind * gust * h * 0.012;
+      transformed.z += cos(uTime * 1.3 + ph) * uWind * gust * h * 0.008;
+    #endif`);
+};
+
+const LAT = 13.38 * Math.PI / 180, LON = 75.78;
+const SKY = { night: new THREE.Color(0x0b1730), dawn: new THREE.Color(0xf0a868), day: new THREE.Color(0xc4d9e6), grey: new THREE.Color(0x98a3ab) };
+const wx = { simMs: null, wallMs: 0, speed: 1, running: false, cloud: 0.3, rain: 0, wind: 1.5 };
+window.coffweWeather = wx; // for screenshots and curious people in the browser console
+window.coffweSelect = (key) => select(E.key.indexOf(key));
+window.coffweFly = (x, y, dist = 60) => flyTo(v3(x, y, heightAt(x, y)), dist, 0.45);
+
+function sunPosition(ms) {
+  // IST date-time -> solar elevation and azimuth at the estate (degrees -> radians)
+  const t = new Date(ms);
+  const start = Date.UTC(t.getUTCFullYear(), 0, 0);
+  const n = Math.floor((ms - start) / 86400000);
+  const decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + n) / 365);
+  const istHours = ((ms / 3600000) + 5.5) % 24;
+  const solar = istHours + (LON - 82.5) * 4 / 60; // IST is set for 82.5 E
+  const hAngle = (solar - 12) * 15 * Math.PI / 180;
+  const sinE = Math.sin(LAT) * Math.sin(decl) + Math.cos(LAT) * Math.cos(decl) * Math.cos(hAngle);
+  const elev = Math.asin(sinE);
+  let cosA = (Math.sin(decl) - sinE * Math.sin(LAT)) / (Math.cos(elev) * Math.cos(LAT));
+  let az = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  if (hAngle > 0) az = 2 * Math.PI - az;
+  return { elev, az };
+}
+
+function estateMs() {
+  if (wx.simMs === null) return Date.now();
+  return wx.simMs + (wx.running ? (performance.now() - wx.wallMs) * wx.speed : 0);
+}
+
+const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(40, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff2c0, fog: false }));
+scene.add(sunDisc);
+
+// clouds: a few big soft slabs drifting over the estate
+const clouds = new THREE.Group();
+for (let i = 0; i < 14; i++) {
+  const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, depthWrite: false }));
+  c.scale.set(90 + 60 * hash(i), 14 + 8 * hash(i + 3), 60 + 40 * hash(i + 7));
+  c.position.set((hash(i + 11) - 0.5) * 1600, 260 + 40 * hash(i + 13), (hash(i + 17) - 0.5) * 1400);
+  clouds.add(c);
+}
+scene.add(clouds);
+
+// rain: streaks in a box around what you're looking at
+const RAIN_N = 6000;
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RAIN_N * 6), 3));
+const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xaac4d8, transparent: true, opacity: 0.55 }));
+rain.frustumCulled = false;
+scene.add(rain);
+const drops = Array.from({ length: RAIN_N }, (_, i) => [hash(i * 3) - 0.5, hash(i * 3 + 1), hash(i * 3 + 2) - 0.5]);
+
+function updateWeather(dtSec) {
+  const { elev, az } = sunPosition(estateMs());
+  const up = Math.sin(elev);
+  const dir = new THREE.Vector3(Math.sin(az) * Math.cos(elev), up, -Math.cos(az) * Math.cos(elev));
+  sun.position.copy(dir.clone().multiplyScalar(1000));
+  sunDisc.position.copy(camera.position.clone().add(dir.clone().multiplyScalar(1800)));
+  sunDisc.visible = up > -0.05 && wx.cloud < 0.85;
+  const day = Math.max(0, Math.min(1, (up + 0.05) / 0.25)); // 0 night .. 1 full day
+  const glow = Math.max(0, 1 - Math.abs(up - 0.05) / 0.15) * (1 - wx.cloud); // dawn / dusk
+  const c = SKY.night.clone().lerp(SKY.day, day).lerp(SKY.grey, wx.cloud * 0.7 * day).lerp(SKY.dawn, glow * 0.6);
+  scene.background.copy(c);
+  scene.fog.color.copy(c);
+  sun.intensity = 1.6 * day * (1 - 0.75 * wx.cloud);
+  sun.color.setHSL(0.11, 0.6 * (1 - day) + 0.2, 0.75 + 0.2 * day);
+  hemi.intensity = 0.25 + 0.95 * day;
+  // clouds and rain
+  const t = performance.now() / 1000;
+  windU.uTime.value = t;
+  windU.uWind.value = Math.min(wx.wind, 20);
+  const drift = (wx.wind + 0.5) * dtSec * 2;
+  for (const cl of clouds.children) {
+    cl.position.x += drift;
+    if (cl.position.x > 900) cl.position.x = -900;
+    cl.material.opacity = Math.min(0.85, wx.cloud * 0.9);
+    cl.material.color.setScalar(0.55 + 0.45 * day * (1 - 0.4 * wx.cloud));
+  }
+  const raining = wx.rain > 0.05;
+  rain.visible = raining;
+  if (raining) {
+    const shown = Math.min(RAIN_N, Math.round(400 + wx.rain * 700)); // heavier rain, more streaks
+    rainGeo.setDrawRange(0, shown * 2);
+    const box = Math.max(60, Math.min(500, camera.position.distanceTo(controls.target) * 1.2));
+    const p = rainGeo.attributes.position.array, cx = controls.target.x, cy = controls.target.y, cz = controls.target.z;
+    const fall = 9 * dtSec, len = 2.5, slant = wx.wind * 0.15;
+    for (let i = 0; i < shown; i++) {
+      const d = drops[i];
+      d[1] -= fall / box * 3;
+      if (d[1] < 0) d[1] += 1;
+      const x = cx + d[0] * box, y = cy + d[1] * box * 0.6, z = cz + d[2] * box;
+      p.set([x, y, z, x + slant, y - len, z], i * 6);
+    }
+    rainGeo.attributes.position.needsUpdate = true;
+  }
+}
+
+// --- weather extras: wet ground and puddles, dawn mist, lightning, sprinklers ---------------
+
+let wetness = 0; // 0 dry .. 1 soaked; builds with reported rain, dries over ~6 estate hours
+let lastWetMs = null, flashUntil = 0;
+const puddles = new THREE.Group();
+scene.add(puddles);
+let sprays = null;
+
+function buildPuddles() {
+  const t = W.terrain;
+  for (let k = 0, n = 0; k < 30000 && n < 160; k++) {
+    const x = t.x0 + hash(k * 5 + 3) * (t.nx - 1) * t.step, y = t.y0 + hash(k * 5 + 4) * (t.ny - 1) * t.step;
+    if (clsAt(x, y) !== W.classes.estate_ground) continue;
+    const r = 0.8 + 2.2 * hash(k * 9);
+    const pd = new THREE.Mesh(new THREE.CircleGeometry(r, 14), new THREE.MeshLambertMaterial({ color: 0x6f8fa8, transparent: true, opacity: 0, depthWrite: false }));
+    pd.rotation.x = -Math.PI / 2;
+    pd.scale.set(1, 0.6 + 0.6 * hash(k), 1);
+    pd.position.copy(v3(x, y, heightAt(x, y) + 0.08));
+    puddles.add(pd);
+    n++;
+  }
+}
+
+function weatherExtras(nowMs) {
+  // wet ground: rain the gauge reported raises it, estate time dries it
+  const t = estateMs();
+  if (lastWetMs !== null) {
+    const hours = Math.max(0, (t - lastWetMs) / 3600000);
+    wetness *= Math.pow(0.5, hours / 3);
+  }
+  lastWetMs = t;
+  wetness = Math.min(1, wetness + wx.rain * 0.002); // called every frame: small steps
+  if (terrain) terrain.material.color.setScalar(1 - 0.28 * wetness);
+  for (const pd of puddles.children) pd.material.opacity = Math.max(0, wetness - 0.25) * 0.9;
+  // dawn mist: saturated air and a low sun
+  const rh = state && state.weather ? state.weather.relative_humidity : null;
+  const { elev } = sunPosition(t);
+  const misty = rh !== null && rh >= 95 && Math.sin(elev) < 0.3;
+  scene.fog.near += ((misty ? 40 : 900) - scene.fog.near) * 0.02;
+  scene.fog.far += ((misty ? 450 : 2800) - scene.fog.far) * 0.02;
+  // lightning in a storm: heavy rain and strong wind
+  if (wx.rain >= 3 && wx.wind >= 6 && Math.random() < 0.004) flashUntil = nowMs + 90 + Math.random() * 120;
+  if (nowMs < flashUntil) { hemi.intensity = 3.0; scene.background.setRGB(0.85, 0.88, 1.0); }
+  // sprinklers over blocks being irrigated
+  drawSprinklers(nowMs);
+}
+
+function drawSprinklers(nowMs) {
+  const blocks = live.irrigating || [];
+  const N = 220;
+  if (!sprays) {
+    sprays = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xcfe8ff, size: 0.35, transparent: true, opacity: 0.7, depthWrite: false }));
+    sprays.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 12 * 3), 3));
+    sprays.frustumCulled = false;
+    scene.add(sprays);
+  }
+  const arr = sprays.geometry.attributes.position.array;
+  let n = 0;
+  for (const code of blocks) {
+    const cells = W.blocks.filter((b) => b.code === code);
+    if (!cells.length) continue;
+    const pts = cells[0].outline;
+    for (let h = 0; h < 12; h++) { // a dozen sprinkler heads across the block
+      const p = pts[Math.floor((h / 12) * pts.length)];
+      const cx = cells[0].outline.reduce((s2, q) => s2 + q[0], 0) / pts.length, cy = cells[0].outline.reduce((s2, q) => s2 + q[1], 0) / pts.length;
+      const x = cx + (p[0] - cx) * 0.55, y = cy + (p[1] - cy) * 0.55, z = heightAt(x, y);
+      for (let k = 0; k < N / 12 && n < N * 12; k++) {
+        const u = ((nowMs / 900) + k / (N / 12)) % 1, ang = k * 2.4 + nowMs / 1500;
+        const r = 7 * u;
+        arr.set([x + r * Math.cos(ang), z - Z0 + 1.2 + 3.2 * u * (1 - u) * 4, -(y + r * Math.sin(ang))], n * 3);
+        n++;
+      }
+    }
+  }
+  sprays.geometry.setDrawRange(0, n);
+  sprays.geometry.attributes.position.needsUpdate = true;
+  sprays.visible = n > 0;
+}
+
+function weatherFromState() {
+  if (!state) return;
+  wx.simMs = new Date(state.as_of).getTime();
+  wx.wallMs = performance.now();
+  if (state.clock) { wx.speed = state.clock.speed; wx.running = state.clock.running; }
+  const w = state.weather || {};
+  if (w.wind_speed != null) wx.wind = w.wind_speed;
+  wx.rain = w.rainfall != null ? w.rainfall : 0; // mm in the last 15 minutes
+  const { elev } = sunPosition(wx.simMs);
+  if (w.solar_radiation != null && Math.sin(elev) > 0.15) {
+    const clear = 1050 * Math.sin(elev); // a rough clear-sky irradiance
+    wx.cloud = Math.max(0, Math.min(1, 1 - w.solar_radiation / clear));
+  }
+  if (wx.rain > 0.2) wx.cloud = Math.max(wx.cloud, 0.8);
+}
 
 // --- terrain -----------------------------------------------------------------------------
 
@@ -165,7 +378,7 @@ function buildScenery() {
   const forms = ["broad", "dense", "broad", "silverOak"];
   for (const [f, form] of forms.entries()) {
     const mine = trees.filter((tr) => tr[3] % forms.length === f);
-    const m = new THREE.InstancedMesh(models.tree(form, true).solid, models.SOLID, mine.length);
+    const m = new THREE.InstancedMesh(models.tree(form, true).solid, SWAY, mine.length);
     const c = new THREE.Color();
     mine.forEach(([x, y, s, k], i) => {
       d.position.copy(v3(x, y, heightAt(x, y) - 0.3)); d.scale.setScalar(s); d.rotation.set(0, hash(k) * 6.28, 0);
@@ -188,6 +401,8 @@ const COATS = ["#7a4a2c", "#3a2a22", "#b8956a", "#5e3b26"];
 const pickables = [];
 const canopy = []; // shade trees and palms: can be hidden to see the coffee beneath
 const plantMeshes = []; // instanced plant meshes (recoloured by health)
+const entIndex = new Map(); // entity key -> index (filled at boot)
+let henMesh = null;
 const objOf = []; // entity index -> its scene object (one-off models)
 let stationLeds = null;
 const dummy = new THREE.Object3D();
@@ -244,6 +459,7 @@ function buildEntities() {
     d.position.copy(base(i, -0.1)); d.scale.setScalar(0.85 + 0.3 * hash(i)); d.rotation.y = spin(i);
   }));
   canopy.push(plantMeshes.at(-1));
+  plantMeshes.at(-1).userData.sway = true;
   plantMeshes.push(instanced(models.pepperVine().solid, "#ffffff", plant("PP"), (i, d) => {
     d.position.copy(base(i, -0.05)); d.scale.set(1, 0.85 + 0.3 * hash(i), 1); d.rotation.y = spin(i);
   }));
@@ -257,6 +473,8 @@ function buildEntities() {
       d.position.copy(base(i, -0.2)); d.scale.setScalar(0.75 + 0.4 * hash(i)); d.rotation.y = spin(i);
     }, (i) => { const h = strHash(E.species[i]), v = 0.85 + 0.2 * hash(i * 3); return new THREE.Color(v * (0.9 + 0.15 * h), v, v * (0.95 - 0.1 * h)); }));
     canopy.push(plantMeshes.at(-1));
+    plantMeshes.at(-1).userData.sway = true;
+  plantMeshes.at(-1).userData.sway = true;
   }
 
   // buildings
@@ -281,7 +499,7 @@ function buildEntities() {
     place(models.cow({ coat: COATS[Math.floor(hash(i * 13) * COATS.length)], male: E.sex[i] === "male" && !calf }), i, base(i), spin(i), calf ? 0.62 : 1);
   }
   const flock = by((i) => E.kind[i] === "flock").flatMap((i) => Array(24).fill(i));
-  instanced(models.hen().solid, "#ffffff", flock, (i, d, id) => {
+  henMesh = instanced(models.hen().solid, "#ffffff", flock, (i, d, id) => {
     d.position.copy(base(i).add(new THREE.Vector3((hash(id) - 0.5) * 9, 0, (hash(id + 50) - 0.5) * 6))); d.rotation.y = hash(id + 9) * 6.28;
   });
   instanced(models.hive().solid, "#ffffff", by((i) => E.kind[i] === "hive"), (i, d) => { d.position.copy(base(i)); d.rotation.y = Math.PI / 2 + 0.3 * (hash(i) - 0.5); });
@@ -360,7 +578,7 @@ function paintHealth() {
   const on = mode() !== "natural";
   const c = new THREE.Color();
   for (const m of plantMeshes) {
-    m.material = on ? HEALTH_MAT : models.SOLID;
+    m.material = on ? HEALTH_MAT : m.userData.sway ? SWAY : models.SOLID;
     if (on) m.userData.idx.forEach((ei, id) => m.setColorAt(id, c.set(STATUS_COLOUR[statusOf(ei).status] || "#888")));
     else m.instanceColor.array.set(m.userData.natural);
     m.instanceColor.needsUpdate = true;
@@ -382,7 +600,7 @@ function moveWorkers() {
   for (const [key, pos] of Object.entries(H.workers)) {
     const ei = E.key.indexOf(key);
     const obj = objOf[ei];
-    if (!obj) continue;
+    if (!obj || live.agents.has(key)) continue; // live tracks move them instead
     obj.visible = !!pos;
     if (pos) { obj.position.copy(v3(pos.x, pos.y, pos.z)); E.x[ei] = pos.x; E.y[ei] = pos.y; E.z[ei] = pos.z; }
   }
@@ -432,7 +650,8 @@ function renderHealth(d) {
     if (hh.events.length) h += `<h4>Life events</h4>${table(Object.fromEntries(hh.events.map((e) => [e.day, `${e.event} (${e.cause})`])))}`;
   } else {
     const t = hh.truth;
-    h += `<h4>Status today</h4>${table({ status: `<span class="badge" style="background:${healthColour(t.health)}">${t.status}</span>`, health: pct(t.health), ...(t.detail || {}) })}`;
+    const asOf = hh.history && hh.history.length ? hh.history[hh.history.length - 1].t : "";
+    h += `<h4>Estate record${asOf ? ` · ${asOf}` : ""}</h4>${table({ status: `<span class="badge" style="background:${healthColour(t.health)}">${t.status}</span>`, health: pct(t.health), ...(t.detail || {}) })}`;
   }
   return h + sparkline(hh.history);
 }
@@ -504,7 +723,16 @@ function updateLabels() {
 }
 
 const k3 = (ei) => (E.kind[ei] === "plant" ? 2 : E.kind[ei] === "building" ? 30 : 4); // marker radius cap
+let selected = -1;
+let follow = false;
 function select(ei, { fly = true, fromTree = false } = {}) {
+  selected = ei;
+  follow = live.agents.has(E.key[ei]) || ["worker", "animal"].includes(E.kind[ei]);
+  if (follow && live.agents.has(E.key[ei])) { // fly to where they are now, not where they were placed
+    const a = live.agents.get(E.key[ei]);
+    const p = trackAt(a, estateMs());
+    if (p) { E.x[ei] = p.x; E.y[ei] = p.y; E.z[ei] = heightAt(p.x, p.y); }
+  }
   const r = extent(ei);
   marker.position.copy(base(ei, 0.15));
   marker.scale.setScalar(Math.min(r * 0.7, k3(ei)));
@@ -520,7 +748,7 @@ const ray = new THREE.Raycaster();
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("pointerup", (e) => {
-  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  if (!downAt || picking || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
   const r = canvas.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
   const hit = ray.intersectObjects(pickables, false)[0];
@@ -531,14 +759,21 @@ canvas.addEventListener("pointerup", (e) => {
 
 // --- navigator: estate → area → category → (row / species) → entity --------------------------
 
-const AREA_ORDER = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "CORE", "CORRIDOR", "WATER"];
-const AREA_NAME = { CORE: "Estate core", CORRIDOR: "Elephant corridor fence", WATER: "Reservoir & streams" };
+const AREA_ORDER = ["PEOPLE", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "CORE", "CORRIDOR", "WATER"];
+const AREA_NAME = { PEOPLE: "Everyone on the payroll", CORE: "Estate core", CORRIDOR: "Elephant corridor fence", WATER: "Reservoir & streams" };
 const CAT_RANK = ["Coffee bushes", "Areca palms", "Pepper vines", "Shade trees", "Buildings", "Machines", "Cattle",
   "Poultry", "Beehive fence", "Sensor stations", "Irrigation valves", "Workers in the field", "Staff at work"];
 const rank = (c) => (CAT_RANK.indexOf(c) < 0 ? 99 : CAT_RANK.indexOf(c));
 const tree = {}; // area -> category -> sub -> [entity indices]
 
+function areaOf(ei) {
+  return E.kind[ei] === "worker" ? "PEOPLE" : E.area[ei]; // people move: one branch for all
+}
+const ROLE_GROUP = { picker: "Pickers", field_worker: "Field gang", processing_operator: "Processing",
+  livestock_keeper: "Livestock & bees", driver: "Drivers", mechanic: "Workshop", nursery_keeper: "Nursery",
+  lab_technician: "Lab", manager: "Management", supervisor: "Management", watchman: "Security" };
 function categorise(ei) {
+  if (E.kind[ei] === "worker") return [ROLE_GROUP[E.sub[ei]] || "Staff", null];
   const g = E.group[ei];
   const m = g.match(/^Coffee row (\d+)/);
   if (m) return ["Coffee bushes", `Row ${m[1]}`];
@@ -558,7 +793,7 @@ function el(tag, props = {}) {
 function buildTree() {
   for (let i = 0; i < E.key.length; i++) {
     const [cat, sub] = categorise(i);
-    const c = ((tree[E.area[i]] ||= {})[cat] ||= {});
+    const c = ((tree[areaOf(i)] ||= {})[cat] ||= {});
     (c[sub ?? ""] ||= []).push(i);
   }
   const est = el("details", { open: true });
@@ -636,7 +871,7 @@ function entityList(container, list) {
 function entityRow(ei) {
   const row = el("div", { className: "ent", dataset: { ei: String(ei) } });
   const label = E.kind[ei] === "plant" ? E.name[ei] : E.name[ei] === E.code[ei] ? "" : E.name[ei];
-  row.innerHTML = `<span class="sdot" style="background:${dotColour(ei)}"></span><span>${E.code[ei]}</span><span class="muted">${label}</span>`;
+  row.innerHTML = `<span class="sdot" style="background:${dotColour(ei)}"></span><span>${E.code[ei]}</span><span class="muted">${label}</span><span class="doing muted" data-doing="${E.key[ei]}"></span>`;
   row.addEventListener("click", () => { select(ei, { fromTree: true }); openDetail(row, ei); });
   return row;
 }
@@ -675,6 +910,29 @@ function conditions(c) {
     humidity: f(c.relative_humidity, 0, "%"), "field station": badge(c.station_health) };
 }
 function renderDetail(d) {
+  const liveBox = ["worker", "animal", "asset"].includes(d.kind) ? `<div class="live-agent">${liveWorkerHtml(d.key)}</div>` : "";
+  const readings = d.kind === "station" ? `<div class="live-readings" data-station="${d.code}">${readingsHtml(d.code)}</div>` : "";
+  return liveBox + readings + renderDetailBody(d);
+}
+
+// A station's sensors, live: redrawn on every state the twin pushes; changed values flash.
+const lastValues = new Map();
+function readingsHtml(station) {
+  if (!state) return "";
+  const rows = Object.entries(state.sensors).filter(([, v]) => v.station === station);
+  if (!rows.length) return "<h4>Live readings</h4><p class='note'>No readings have arrived yet.</p>";
+  return `<h4>Live readings · as they arrive</h4><table>${rows.map(([code, v]) => {
+    const prev = lastValues.get(code);
+    const changed = prev !== undefined && prev !== v.value;
+    lastValues.set(code, v.value);
+    const flag = v.quality !== "ok" ? ` <span class="badge stale">${v.quality.replace("_", " ")}</span>` : v.stale ? ` <span class="badge stale">stale</span>` : "";
+    return `<tr><td>${v.measurement.replaceAll("_", " ")}</td><td class="v"><span class="${changed ? "flash" : ""}">${v.value ?? "—"}</span> ${v.unit}${flag}<div class="muted small">${v.age_minutes} min ago</div></td></tr>`;
+  }).join("")}</table>`;
+}
+function updateReadings() {
+  document.querySelectorAll(".live-readings").forEach((box) => { box.innerHTML = readingsHtml(box.dataset.station); });
+}
+function renderDetailBody(d) {
   const p = d.position;
   let h = `<h4>${d.kind}</h4>${table({ name: d.name, area: d.area, group: d.group,
     elevation: `${p.elevation_m.toFixed(1)} m`, position: `${p.x.toFixed(1)} m E, ${p.y.toFixed(1)} m N` })}`;
@@ -692,8 +950,9 @@ function renderDetail(d) {
 }
 
 async function fillAreaInfo(box, area) {
-  if (["CORE", "CORRIDOR", "WATER"].includes(area)) {
-    box.innerHTML = { CORE: "Buildings, machines, cattle, poultry and the staff at work.",
+  if (["CORE", "CORRIDOR", "WATER", "PEOPLE"].includes(area)) {
+    box.innerHTML = { PEOPLE: "Every worker, by job: where they are and what they're doing now (live), and their day so far.",
+      CORE: "Buildings, machines, cattle, poultry and the staff at work.",
       CORRIDOR: "The beehive fence along the ridge, and the corridor's motion sensors.",
       WATER: "The reservoir, its pump, and the stream gauge." }[area];
     box.className = "note";
@@ -724,10 +983,10 @@ function flyToArea(area) {
 }
 
 function revealInTree(ei) {
-  const area = document.querySelector(`#tree details[data-area="${E.area[ei]}"]`);
+  const area = document.querySelector(`#tree details[data-area="${areaOf(ei)}"]`);
   if (!area) return;
   area.parentElement.closest("details").open = true;
-  fillArea(area, E.area[ei]);
+  fillArea(area, areaOf(ei));
   if (!area.open) { area.dataset.quiet = "1"; area.open = true; }
   const [cat, sub] = categorise(ei);
   const cd = [...area.children].find((x) => x.dataset && x.dataset.cat === cat);
@@ -739,7 +998,7 @@ function revealInTree(ei) {
     if (!list) return;
     list.fill(); list.open = true;
   }
-  const pos = tree[E.area[ei]][cat][sub ?? ""].indexOf(ei);
+  const pos = tree[areaOf(ei)][cat][sub ?? ""].indexOf(ei);
   list.renderUpTo(pos + 1);
   const row = list.querySelector(`:scope > .ent[data-ei="${ei}"]`);
   if (row) { openDetail(row, ei); row.scrollIntoView({ block: "center", behavior: "smooth" }); }
@@ -792,6 +1051,8 @@ function connect() {
   const es = new EventSource("/api/stream");
   es.addEventListener("state", (e) => {
     state = JSON.parse(e.data);
+    weatherFromState();
+    updateReadings();
     header();
     paintStations();
     if ($("ground").value !== "blocks") paintGround();
@@ -803,6 +1064,7 @@ function connect() {
 }
 
 $("ground").addEventListener("change", paintGround);
+$("movement").addEventListener("change", () => { live.lastPoll = 0; });
 function setTrees(on) {
   $("canopy").checked = on;
   $("canopy").dispatchEvent(new Event("change"));
@@ -824,6 +1086,518 @@ $("canopy").addEventListener("change", (e) => {
 $("reset").addEventListener("click", wholeEstate);
 $("toggle-nav").addEventListener("click", () => $("nav").classList.toggle("open"));
 
+// --- the living estate's clock (only when running under `python -m coffwe.live`) ----------
+
+let estate = null;
+async function estateStatus() {
+  try { estate = await (await fetch("/api/estate")).json(); } catch { return; }
+  $("estate-controls").hidden = !estate.live;
+  if (!estate.live) return;
+  $("pause").textContent = estate.running ? "⏸" : "▶";
+  const sp = String(Math.round(estate.speed));
+  if ([...$("speed").options].some((o) => o.value === sp)) $("speed").value = sp;
+  $("behind").textContent = estate.behind_hours > 1 ? `simulating… ${Math.round(estate.behind_hours)} h behind` : "";
+}
+async function setClock(body) {
+  const r = await fetch("/api/estate/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.ok) estate = { live: true, ...(await r.json()) };
+  estateStatus();
+}
+$("pause").addEventListener("click", () => setClock({ running: !(estate && estate.running) }));
+$("speed").addEventListener("change", (e) => setClock({ speed: Number(e.target.value) }));
+setInterval(estateStatus, 3000);
+
+// --- Nature panel: you play the weather and the pests (the simulator side) --------------------
+
+let catalog = null;
+let pickSpot = null; // {x, y} chosen on the map, or null = a random bush
+let picking = false;
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.detail || r.statusText);
+  return out;
+}
+const fmtTime = (iso) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function describe(c) {
+  const p = c.params;
+  switch (c.kind) {
+    case "weather_sliders": return `Weather sliders: ${p.temp_c >= 0 ? "+" : ""}${p.temp_c} °C, rain ${p.rain_pct}%, cloud ${p.cloud_pct}%, wind ${p.wind_pct}%, humidity ${p.humidity_pct >= 0 ? "+" : ""}${p.humidity_pct}%`;
+    case "scenario": return `Scenario: ${p.name.replaceAll("_", " ")}`;
+    case "climate_shift": return `Climate shift: ${p.temp_c >= 0 ? "+" : ""}${p.temp_c} °C, rain ${p.rain_pct}%`;
+    case "weather_plan": return `Weather calendar: ${p.what === "rain" ? `${p.mm} mm rain` : p.what.replaceAll("_", " ")}`;
+    case "outbreak": return `Outbreak: ${p.pest.replaceAll("_", " ")}${p.block ? ` in ${p.block}` : ""}`;
+    default: return `${c.kind}: ${JSON.stringify(p)}`;
+  }
+}
+
+async function refreshControls() {
+  if (!estate) await estateStatus();
+  if (!estate || !estate.live) return;
+  catalog = await (await fetch("/api/estate/controls")).json();
+  const box = $("nature-log");
+  const mine = catalog.controls.filter((c) => c.side === "nature");
+  box.innerHTML = mine.length ? "" : "<p class='note'>Nothing changed yet — nature is running its own course.</p>";
+  for (const c of mine.slice(0, 30)) {
+    const res = Object.keys(c.result || {}).length ? ` · ${Object.entries(c.result).filter(([k]) => !["x", "y"].includes(k)).map(([k, v]) => `${k.replaceAll("_", " ")} ${v}`).join(", ")}` : "";
+    const div = el("div", { className: "ctl", innerHTML: `${c.status === "active" ? `<button data-cancel="${c.id}" type="button">Stop</button>` : ""}<b>${describe(c)}</b>
+      <div class="meta">#${c.id} · ${c.status} · from ${fmtTime(c.start)}${c.end ? ` to ${fmtTime(c.end)}` : " on"}${res}</div>` });
+    box.append(div);
+  }
+  box.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async () => {
+    await fetch(`/api/estate/controls/${b.dataset.cancel}`, { method: "DELETE" });
+    refreshControls();
+  }));
+}
+
+function sliderValues() {
+  return { temp_c: Number($("s-temp").value), rain_pct: Number($("s-rain").value), cloud_pct: Number($("s-cloud").value),
+    wind_pct: Number($("s-wind").value), humidity_pct: Number($("s-hum").value) };
+}
+for (const inp of document.querySelectorAll(".drawer input[type=range]")) {
+  const show = () => { inp.nextElementSibling.textContent = inp.value; };
+  inp.addEventListener("input", show);
+  show();
+}
+async function act(fn) {
+  try { await fn(); refreshControls(); } catch (e) { alert(e.message); }
+}
+$("open-nature").addEventListener("click", async () => {
+  $("nature").hidden = !$("nature").hidden;
+  if (!$("nature").hidden) {
+    await refreshControls();
+    if (!$("scenario").options.length) {
+      for (const [k, v] of Object.entries(catalog.scenarios)) $("scenario").append(el("option", { value: k, textContent: k.replaceAll("_", " ") }));
+      $("scenario").dispatchEvent(new Event("change"));
+      for (const b of [...new Set(W.blocks.filter((x) => x.code !== "CORE").map((x) => x.code))].sort((p, q) => Number(p.slice(1)) - Number(q.slice(1)))) $("pest-block").append(el("option", { value: b, textContent: b }));
+      $("w-date").value = new Date(catalog.estate_now).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    }
+  }
+});
+document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { $(b.dataset.close).hidden = true; }));
+$("scenario").addEventListener("change", (e) => {
+  const sc = catalog && catalog.scenarios[e.target.value];
+  if (sc) { $("scenario-about").textContent = sc.about; $("scenario-days").value = sc.days; }
+});
+$("sliders-apply").addEventListener("click", () => act(() => post("/api/estate/controls", { kind: "weather_sliders", params: sliderValues() })));
+$("sliders-reset").addEventListener("click", () => act(async () => {
+  for (const c of catalog.controls.filter((x) => x.kind === "weather_sliders" && x.status === "active")) {
+    await fetch(`/api/estate/controls/${c.id}`, { method: "DELETE" });
+  }
+  for (const [id, v] of [["s-temp", 0], ["s-rain", 100], ["s-cloud", 0], ["s-wind", 100], ["s-hum", 0]]) { $(id).value = v; $(id).dispatchEvent(new Event("input")); }
+}));
+$("scenario-go").addEventListener("click", () => act(() => post("/api/estate/controls", { kind: "scenario", params: { name: $("scenario").value }, days: Number($("scenario-days").value) })));
+$("climate-go").addEventListener("click", () => act(() => post("/api/estate/controls", { kind: "climate_shift", params: { temp_c: Number($("c-temp").value), rain_pct: Number($("c-rain").value) } })));
+$("w-add").addEventListener("click", () => act(() => {
+  const what = $("w-what").value, amount = Number($("w-amount").value);
+  const start = `${$("w-date").value}T00:00:00+05:30`;
+  if (what === "rain") return post("/api/estate/controls", { kind: "weather_plan", params: { what, mm: amount }, start, days: 1 });
+  return post("/api/estate/controls", { kind: "weather_plan", params: { what }, start, days: what === "cloudburst" ? 1 : amount });
+}));
+$("pest-pick").addEventListener("click", () => {
+  picking = true;
+  document.body.classList.add("picking");
+  $("pest-spot").textContent = "click on the map…";
+});
+$("pest-go").addEventListener("click", () => act(async () => {
+  const params = { pest: $("pest").value, block: $("pest-block").value, severity: Number($("pest-sev").value), radius_m: Number($("pest-radius").value) };
+  if (pickSpot) Object.assign(params, pickSpot);
+  const c = await post("/api/estate/controls", { kind: "outbreak", params });
+  pickSpot = null;
+  $("pest-spot").textContent = "a random bush";
+  return c;
+}));
+// picking a spot: the next click on the land sets it (and the block it falls in)
+canvas.addEventListener("pointerup", (e) => {
+  if (!picking) return;
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = ray.intersectObject(terrain, false)[0];
+  picking = false;
+  document.body.classList.remove("picking");
+  if (!hit) { $("pest-spot").textContent = "a random bush"; return; }
+  const x = hit.point.x, y = -hit.point.z;
+  pickSpot = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+  const cl = clsAt(x, y);
+  if (cl >= 0 && W.blocks[cl].code !== "CORE") $("pest-block").value = W.blocks[cl].code;
+  $("pest-spot").textContent = `the spot at ${pickSpot.x} E, ${pickSpot.y} N`;
+  marker.position.copy(v3(x, y, heightAt(x, y) + 0.2)); marker.scale.setScalar(6); marker.visible = true;
+});
+setInterval(() => { if (!$("nature").hidden) refreshControls(); }, 10000);
+
+// --- Manage panel: advisor, policies, fertilizer calendar, orders (the twin side) -----------
+
+const BLOCK_CODES = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10"];
+const opt = (v, t = v) => `<option value="${v}">${t}</option>`;
+function showTab(name) {
+  document.querySelectorAll("#manage .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("#manage .tab").forEach((t) => { t.hidden = t.id !== `tab-${name}`; });
+  ({ advisor: loadAdvice, policies: loadPolicies, fertilizer: loadFertilizer, orders: orderFields, mlog: loadManageLog })[name]();
+}
+document.querySelectorAll("#manage .tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("open-manage").addEventListener("click", async () => {
+  $("manage").hidden = !$("manage").hidden;
+  if (!$("manage").hidden) {
+    if (!estate) await estateStatus();
+    const now = catalog ? catalog.estate_now : new Date().toISOString();
+    $("o-date").value = new Date(now).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    showTab([...document.querySelectorAll("#manage .tabs button")].find((b) => b.classList.contains("on")).dataset.tab);
+  }
+});
+
+async function sendOrder(params, start, note) {
+  await post("/api/estate/controls", { kind: "order", params, start, note });
+}
+const describeOrder = (o) => ({
+  spray: `spray ${o.product} on ${o.block}`, fertilize: `${o.kg_per_ha} kg/ha ${o.product} on ${o.block}`,
+  irrigate: `irrigate ${o.block} with ${o.mm} mm`, pick: `${o.pickers} pickers to ${o.block}`,
+  replant: `replant the gaps in ${o.block}`, soil_test: `soil test ${o.block === "all" ? "every block" : o.block}`,
+  service: `service ${o.asset}`, hive: `${o.do} hive ${o.hive}` })[o.action] || JSON.stringify(o);
+
+async function loadAdvice() {
+  const box = $("advice");
+  box.innerHTML = "<p class='muted'>Thinking…</p>";
+  const d = await (await fetch("/api/advisor")).json();
+  if (!d.recommendations.length) { box.innerHTML = `<p class="note">Nothing needs doing as of ${d.day}. 🌱</p>`; return; }
+  box.innerHTML = `<p class="note">As of ${d.day}: ${d.recommendations.length} recommendations.</p>`;
+  for (const r of d.recommendations) {
+    const div = el("div", { className: `rec ${r.severity}` });
+    div.innerHTML = `<span class="sev ${r.severity}">${r.severity}</span> <b>${r.title}</b> · ${r.target}
+      <div class="ev">${r.evidence}</div>
+      <details><summary class="muted">Signs & why</summary><div class="note">${r.signs}<br>${r.why}</div></details>
+      <ul>${r.actions.map((a, k) => `<li>${a.do} <span class="muted">(${a.when})</span>${a.order ? ` <button data-k="${k}" type="button">Do it: ${describeOrder(a.order)}</button>` : ""}</li>`).join("")}</ul>`;
+    div.querySelectorAll("button[data-k]").forEach((b) => b.addEventListener("click", () => act(async () => {
+      await sendOrder(r.actions[b.dataset.k].order, null, `advisor: ${r.title} (${r.target})`);
+      b.textContent = "✓ sent";
+      b.disabled = true;
+    })));
+    box.append(div);
+  }
+}
+
+async function loadPolicies() {
+  const d = await (await fetch("/api/estate/policies")).json();
+  const box = $("policy-form");
+  box.innerHTML = "";
+  for (const g of d.groups) {
+    const sec = el("div");
+    sec.innerHTML = `<h4>${g.group}</h4>`;
+    for (const it of g.items) {
+      const row = el("div", { className: "pol" });
+      const cur = it.current;
+      let input;
+      if (typeof it.default === "boolean") input = `<input type="checkbox" data-key="${it.key}" ${cur ? "checked" : ""}>`;
+      else if (typeof it.default === "number" || it.default === null) input = `<input type="number" step="any" data-key="${it.key}" value="${cur ?? ""}" placeholder="—">`;
+      else input = `<input type="text" data-key="${it.key}" value='${JSON.stringify(cur)}'>`;
+      const changed = JSON.stringify(cur) !== JSON.stringify(it.default) ? " <span class='tag'>changed</span>" : "";
+      row.innerHTML = `<label>${it.label}${changed}</label>${input}${it.help ? `<div class="help">${it.help}</div>` : ""}`;
+      sec.append(row);
+    }
+    const save = el("button", { className: "primary", type: "button", textContent: `Apply ${g.group.toLowerCase()} changes` });
+    save.addEventListener("click", () => act(async () => {
+      const params = {};
+      for (const inp of sec.querySelectorAll("[data-key]")) {
+        const it = g.items.find((x) => x.key === inp.dataset.key);
+        let v = inp.type === "checkbox" ? inp.checked : inp.type === "number" ? (inp.value === "" ? null : Number(inp.value)) : JSON.parse(inp.value);
+        if (JSON.stringify(v) !== JSON.stringify(it.current)) params[it.key] = v;
+      }
+      if (!Object.keys(params).length) throw new Error("Nothing changed in this group.");
+      await post("/api/estate/controls", { kind: "policy", params, note: g.group });
+      loadPolicies();
+    }));
+    sec.append(el("div", { className: "row" })).append(save);
+    box.append(sec);
+  }
+}
+
+let fert = null;
+async function loadFertilizer() {
+  fert = await (await fetch("/api/estate/fertilizer")).json();
+  drawCalendar(fert.calendar);
+  $("fert-products").innerHTML = "<h4>Products</h4>" + Object.entries(fert.products).map(([k, v]) => `<b>${v.name}</b>: ${v.about}`).join("<br>");
+}
+function drawCalendar(entries) {
+  const products = Object.entries(fert.products).map(([k, v]) => opt(k, v.name)).join("");
+  $("fert-table").innerHTML = "<tr><th>Month</th><th>Day</th><th>Product</th><th>kg/ha</th><th>Every (y)</th><th>Why</th><th></th></tr>" +
+    entries.map((e, k) => `<tr data-k="${k}"><td><input type="number" min="1" max="12" value="${e.month}" data-f="month"></td>
+      <td><input type="number" min="1" max="31" value="${e.day}" data-f="day"></td>
+      <td><select data-f="product">${products}</select></td>
+      <td><input type="number" min="1" value="${e.kg_per_ha}" data-f="kg_per_ha"></td>
+      <td><input type="number" min="1" value="${e.every_years || 1}" data-f="every_years"></td>
+      <td><input type="text" value="${e.why || ""}" data-f="why"></td><td><button data-del="${k}" type="button">✕</button></td></tr>`).join("");
+  $("fert-table").querySelectorAll("tr[data-k]").forEach((tr) => { tr.querySelector("[data-f=product]").value = entries[tr.dataset.k].product; });
+  $("fert-table").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
+    const cur = readCalendar(); cur.splice(Number(b.dataset.del), 1); drawCalendar(cur);
+  }));
+}
+function readCalendar() {
+  return [...$("fert-table").querySelectorAll("tr[data-k]")].map((tr) => {
+    const v = (f) => tr.querySelector(`[data-f=${f}]`).value;
+    return { month: Number(v("month")), day: Number(v("day")), product: v("product"), kg_per_ha: Number(v("kg_per_ha")), every_years: Number(v("every_years")), why: v("why") };
+  });
+}
+$("fert-add").addEventListener("click", () => drawCalendar([...readCalendar(), { month: 6, day: 15, product: "VERMICOMPOST", kg_per_ha: 1000, every_years: 1, why: "" }]));
+$("fert-reset").addEventListener("click", () => drawCalendar(fert.default));
+$("fert-save").addEventListener("click", () => act(async () => {
+  await post("/api/estate/controls", { kind: "fertilizer_plan", params: { entries: readCalendar() }, note: "fertilizer calendar" });
+  loadFertilizer();
+}));
+
+function orderFields() {
+  const a = $("o-action").value;
+  const blocks = (all = false) => `<select data-o="block">${all ? opt("all", "every block") : ""}${BLOCK_CODES.map((b) => opt(b)).join("")}</select>`;
+  const hives = Array.from({ length: 24 }, (_, i) => `HV-${String(i + 1).padStart(2, "0")}`);
+  const machines = E ? E.key.map((k, i) => [k, i]).filter(([k]) => k.startsWith("asset:")).map(([, i]) => opt(E.code[i], `${E.code[i]} · ${E.name[i]}`)).join("") : "";
+  const products = fert ? Object.entries(fert.products).map(([k, v]) => opt(k, v.name)).join("") : ["VERMICOMPOST", "NEEM-CAKE", "ROCK-PHOS", "MOP", "DOLOMITE"].map((k) => opt(k)).join("");
+  $("o-fields").innerHTML = {
+    irrigate: `${blocks()} with <input data-o="mm" type="number" value="25" min="1" max="100"> mm`,
+    spray: `${blocks()} with <select data-o="product">${opt("bordeaux", "1% Bordeaux mixture")}${opt("beauveria", "Beauveria bassiana")}</select>`,
+    fertilize: `${blocks()} <select data-o="product">${products}</select> <input data-o="kg_per_ha" type="number" value="100" min="1"> kg/ha`,
+    pick: `<input data-o="pickers" type="number" value="10" min="1" max="60"> pickers to ${blocks()}`,
+    hive: `<select data-o="hive">${hives.map((h) => opt(h)).join("")}</select> <select data-o="do">${opt("harvest", "harvest honey")}${opt("feed", "feed sugar")}${opt("requeen", "requeen")}</select>`,
+    service: `<select data-o="asset">${machines}</select>`,
+    replant: blocks(),
+    soil_test: blocks(true),
+  }[a];
+}
+$("o-action").addEventListener("change", orderFields);
+$("o-send").addEventListener("click", () => act(async () => {
+  const params = { action: $("o-action").value };
+  for (const f of $("o-fields").querySelectorAll("[data-o]")) params[f.dataset.o] = f.type === "number" ? Number(f.value) : f.value;
+  const today = new Date(catalog ? catalog.estate_now : Date.now()).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const start = $("o-date").value && $("o-date").value !== today ? `${$("o-date").value}T00:00:00+05:30` : null;
+  await sendOrder(params, start, "your order");
+  showTab("mlog");
+}));
+
+async function loadManageLog() {
+  await refreshControls();
+  const box = $("manage-log");
+  const mine = catalog.controls.filter((c) => c.side === "manage");
+  box.innerHTML = mine.length ? "" : "<p class='note'>No management changes yet — the estate runs on its default rules.</p>";
+  for (const c of mine.slice(0, 40)) {
+    const what = c.kind === "order" ? `Order: ${describeOrder(c.params)}` : c.kind === "policy" ? `Policy: ${Object.entries(c.params).map(([k, v]) => `${k.replaceAll("_", " ")} = ${JSON.stringify(v)}`).join(", ")}` : `Fertilizer calendar (${c.params.entries.length} entries)`;
+    const res = Object.keys(c.result || {}).length ? ` · ${Object.entries(c.result).map(([k, v]) => `${k.replaceAll("_", " ")} ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ")}` : "";
+    const div = el("div", { className: "ctl", innerHTML: `${c.status === "active" ? `<button data-cancel="${c.id}" type="button">${c.kind === "order" ? "Cancel" : "Revert"}</button>` : ""}<b>${what}</b>
+      <div class="meta">#${c.id} · ${c.status} · ${c.note || ""} · from ${fmtTime(c.start)}${res}</div>` });
+    box.append(div);
+  }
+  box.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async () => {
+    await fetch(`/api/estate/controls/${b.dataset.cancel}`, { method: "DELETE" });
+    loadManageLog();
+  }));
+}
+
+// --- the working estate: people, cattle and vehicles moving (simulator truth) ----------------
+
+const live = { agents: new Map(), known: new Map(), lastPoll: 0, polling: false };
+const tracked = () => $("movement").value === "known";
+const zoneRings = new Map();
+let lorry = null, mist = null;
+const herd = new Map(); // elephants, created when a herd visits
+
+async function pollAgents() {
+  if (live.polling || !estate || !estate.live) return;
+  live.polling = true;
+  try {
+    if (tracked()) {
+      const k = await (await fetch("/api/agents?view=known")).json();
+      live.known.clear();
+      for (const r of k.known) live.known.set(r.key, r);
+    }
+    const ahead = Math.max(5, Math.min(120, Math.round(((estate.speed || 1) * 20) / 60)));
+    const d = await (await fetch(`/api/agents?ahead_min=${ahead}`)).json();
+    live.agents.clear();
+    const first = live.agents.size === 0;
+    for (const a of d.agents) live.agents.set(a.key, a);
+    for (const [key, o] of herd) if (!live.agents.has(key)) o.visible = false;
+    live.irrigating = d.irrigating || [];
+    updateLiveDetail();
+    if (first && selected >= 0 && live.agents.has(E.key[selected])) select(selected, { fromTree: true });
+  } finally { live.polling = false; live.lastPoll = performance.now(); }
+}
+
+function trackAt(a, t) {
+  // interpolate the minute-by-minute track at estate time t (ms); null = off the estate
+  const tr = a.track;
+  if (!tr || !tr.length) return a.visible ? { x: a.x, y: a.y, act: a.activity, dx: 0, dy: 0 } : null;
+  let i = tr.findIndex((p) => p[0] > t);
+  if (i === -1) i = tr.length;
+  const p0 = tr[Math.max(0, i - 1)], p1 = tr[Math.min(tr.length - 1, i)];
+  if (p0[3] === "away") return null;
+  const u = p1[0] > p0[0] ? Math.max(0, Math.min(1, (t - p0[0]) / (p1[0] - p0[0]))) : 0;
+  return { x: p0[1] + (p1[1] - p0[1]) * u, y: p0[2] + (p1[2] - p0[2]) * u, act: p0[3], dx: p1[1] - p0[1], dy: p1[2] - p0[2],
+    worked: p0[4], kg: p0[5], carrying: p0[6], breaks: p0[7], walked: p0[8] };
+}
+
+function placeTracked() {
+  // tracked view: only what the badges, GPS units and collars have reported
+  const inZone = new Map();
+  for (const ring of zoneRings.values()) ring.visible = false;
+  for (const [key, a] of live.agents) {
+    const ei = entIndex.get(key);
+    const obj = ei !== undefined ? objOf[ei] : key === "vehicle:LORRY" ? lorry : null;
+    if (key === "flock:HENS" && henMesh) henMesh.visible = false;
+    if (!obj) continue;
+    const k = live.known.get(key);
+    obj.visible = !!k;
+    if (!k) continue;
+    let { x, y } = k;
+    if (k.zone && !k.device.startsWith("GPS") && !k.device.startsWith("COLLAR")) {
+      const n = inZone.get(k.zone) || 0; // spread the people heard in a zone around its centre
+      inZone.set(k.zone, n + 1);
+      const ang = n * 2.399, r = Math.min(k.radius_m * 0.6, 3 + 2.2 * Math.sqrt(n));
+      x += r * Math.cos(ang); y += r * Math.sin(ang);
+      let ring = zoneRings.get(k.zone);
+      if (!ring) {
+        ring = new THREE.Mesh(new THREE.RingGeometry(0.96, 1, 64), new THREE.MeshBasicMaterial({ color: 0x7fb3d5, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: false }));
+        ring.rotation.x = -Math.PI / 2; ring.renderOrder = 9; scene.add(ring); zoneRings.set(k.zone, ring);
+      }
+      ring.position.copy(v3(k.x, k.y, heightAt(k.x, k.y) + 1)); ring.scale.setScalar(k.radius_m); ring.visible = true;
+    }
+    obj.position.copy(v3(x, y, heightAt(x, y)));
+    obj.rotation.z = 0;
+    if (ei !== undefined) { E.x[ei] = x; E.y[ei] = y; E.z[ei] = heightAt(x, y); }
+  }
+  if (mist) mist.visible = false;
+}
+
+function animateAgents(nowMs) {
+  if (!live.agents.size || !E) return;
+  if (tracked()) { placeTracked(); return; }
+  for (const ring of zoneRings.values()) ring.visible = false;
+  const t = estateMs();
+  const wave = Math.sin(nowMs / 140);
+  const sprayers = [];
+  for (const [key, a] of live.agents) {
+    let obj;
+    if (key === "vehicle:LORRY") {
+      if (!lorry) { lorry = models.objectOf(models.machine("LORRY")); scene.add(lorry); }
+      obj = lorry;
+    } else if (a.kind === "elephant") {
+      if (!herd.has(key)) {
+        const o = models.objectOf(models.elephant(key.endsWith(":0") && hash(key.length * 7) > 0.3));
+        o.scale.setScalar(0.85 + 0.3 * hash(key.charCodeAt(key.length - 1)));
+        scene.add(o); herd.set(key, o);
+      }
+      obj = herd.get(key);
+    } else if (key === "flock:HENS") {
+      const p = trackAt(a, t);
+      if (henMesh) henMesh.visible = !!p;
+      if (p && henMesh) {
+        henMesh.userData.idx.forEach((ei, id) => {
+          dummy.position.copy(v3(p.x + (hash(id) - 0.5) * 12 + Math.sin(nowMs / 900 + id) * 0.6, p.y + (hash(id + 50) - 0.5) * 8, heightAt(p.x, p.y)));
+          dummy.rotation.set(0, hash(id + 9) * 6.28 + Math.sin(nowMs / 700 + id), 0); dummy.scale.setScalar(1);
+          dummy.updateMatrix(); henMesh.setMatrixAt(id, dummy.matrix);
+        });
+        henMesh.instanceMatrix.needsUpdate = true;
+      }
+      continue;
+    } else {
+      const ei = entIndex.get(key);
+      if (ei === undefined) continue;
+      obj = objOf[ei];
+      if (!obj) continue;
+    }
+    const p = trackAt(a, t);
+    obj.visible = !!p;
+    if (!p) continue;
+    const z = heightAt(p.x, p.y);
+    obj.position.copy(v3(p.x, p.y, z));
+    if (Math.hypot(p.dx, p.dy) > 0.05) obj.rotation.y = Math.atan2(p.dy, p.dx);
+    const act = p.act || "";
+    if (a.kind === "worker") {
+      obj.position.y += act === "picking" ? 0.04 * wave : 0;
+      obj.rotation.z = act === "picking" ? 0.12 + 0.05 * wave : act.startsWith("sheltering") ? 0.0 : 0;
+      if (act.startsWith("spraying")) sprayers.push(obj.position);
+    } else if (a.kind === "cow") {
+      obj.rotation.z = act === "grazing" ? -0.22 : 0;
+    }
+    const ei = entIndex.get(key);
+    if (ei !== undefined) { E.x[ei] = p.x; E.y[ei] = p.y; E.z[ei] = z; }
+  }
+  drawMist(sprayers, nowMs);
+  if (statusLights && statusLights.visible) {
+    statusLights.userData.idx.forEach((ei, id) => {
+      dummy.position.copy(lightPos(ei)); dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(objOf[ei] && !objOf[ei].visible ? 0 : 1);
+      dummy.updateMatrix(); statusLights.setMatrixAt(id, dummy.matrix);
+    });
+    statusLights.instanceMatrix.needsUpdate = true;
+  }
+  if (selected >= 0 && marker.visible && live.agents.has(E.key[selected])) {
+    const was = marker.position.clone();
+    marker.position.copy(base(selected, 0.15));
+    if (follow && !flight) { // keep the camera on them as they move
+      const move = marker.position.clone().sub(was);
+      camera.position.add(move); controls.target.add(move);
+    }
+    if (selLabel) selLabel.pos.copy(base(selected, extent(selected) + 1));
+  }
+}
+
+function drawMist(points, nowMs) {
+  const N = 40;
+  if (!mist) {
+    mist = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xe8f4ff, size: 0.25, transparent: true, opacity: 0.6, depthWrite: false }));
+    mist.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 20 * 3), 3));
+    mist.frustumCulled = false;
+    scene.add(mist);
+  }
+  const arr = mist.geometry.attributes.position.array;
+  let n = 0;
+  for (const p of points.slice(0, 20)) {
+    for (let k = 0; k < N; k++) {
+      const s = (nowMs / 400 + k / N) % 1;
+      arr.set([p.x + 0.8 + s * 1.6 + Math.sin(k * 7.1) * 0.3 * s, p.y + 0.9 + Math.sin(k * 3.3) * 0.4 * s, p.z + Math.cos(k * 5.7) * 0.5 * s], n * 3);
+      n++;
+    }
+  }
+  mist.geometry.setDrawRange(0, n);
+  mist.geometry.attributes.position.needsUpdate = true;
+  mist.visible = n > 0;
+}
+
+const fmtMin = (m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+function liveWorkerHtml(key) {
+  const a = live.agents.get(key);
+  if (!a) return "";
+  if (tracked()) {
+    const k = live.known.get(key);
+    if (!k) return `<h4>Tracked</h4><p class="note">No tracker report in the last two estate hours.</p>`;
+    return `<h4>Tracked · what the estate knows</h4>${table({ device: k.device, where: k.zone ? `zone ${k.zone} (± ${Math.round(k.radius_m)} m)` : `${k.x.toFixed(1)} m E, ${k.y.toFixed(1)} m N (± ${k.radius_m} m)`,
+      "last heard": `${k.age_min} min ago` })}`;
+  }
+  const d = a.day || {};
+  const p = trackAt(a, estateMs()); // everything as of the clock, not the estate's look-ahead
+  const now = new Date(estateMs()).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const started = d.started && d.started <= now ? d.started : "—";
+  const ended = d.ended && d.ended <= now ? d.ended : "—";
+  const rows = { "doing now": p ? p.act : "not on the estate", "where": d.where || "—", "started": started, "finished": ended,
+    "worked": p && p.worked != null ? fmtMin(p.worked) : "—", "breaks": p && p.breaks != null ? fmtMin(p.breaks) : "—" };
+  if (a.kind === "worker" && p && (p.kg || p.carrying)) Object.assign(rows, { "picked so far": `${Number(p.kg).toFixed(1)} kg weighed`, "in the basket now": `${Number(p.carrying).toFixed(1)} kg` });
+  if (p && p.walked) rows["walked today"] = `${(p.walked / 1000).toFixed(2)} km`;
+  if (d.absent) rows["today"] = d.absent;
+  if (p) rows["coordinates"] = `${p.x.toFixed(1)} m E, ${p.y.toFixed(1)} m N`;
+  if (a.kind !== "worker") { delete rows["started"]; delete rows["finished"]; delete rows["worked"]; delete rows["breaks"]; }
+  return `<h4>Live · truth (simulator)</h4>${table(rows)}`;
+}
+function updateDoing() {
+  document.querySelectorAll("[data-doing]").forEach((el2) => {
+    const a = live.agents.get(el2.dataset.doing);
+    const p = a && trackAt(a, estateMs());
+    el2.textContent = p ? ` · ${p.act}${a.day && a.day.where ? ` (${a.day.where})` : ""}` : a ? " · off the estate" : "";
+  });
+}
+function updateLiveDetail() {
+  updateDoing();
+  if (!openAttrs) return;
+  const box = openAttrs.querySelector(".live-agent");
+  if (box) box.innerHTML = liveWorkerHtml(E.key[Number(openAttrs.dataset.ei)]);
+}
+
 // --- boot --------------------------------------------------------------------------------
 
 async function boot() {
@@ -833,6 +1607,8 @@ async function boot() {
   buildWater();
   buildScenery();
   buildEntities();
+  buildPuddles();
+  E.key.forEach((k, i) => entIndex.set(k, i));
   const seen = new Set();
   for (const b of W.blocks) {
     if (seen.has(b.code)) continue;
@@ -846,10 +1622,17 @@ async function boot() {
   wholeEstate();
   $("loading").classList.add("done");
   await loadHealth();
+  estateStatus();
   if (PARAMS.get("show")) { $("show").value = PARAMS.get("show"); $("show").dispatchEvent(new Event("change")); }
   if (!PARAMS.has("nolive")) connect(); // ?nolive: for headless screenshots
   if (PARAMS.get("select")) select(E.key.indexOf(PARAMS.get("select")));
+  let last = performance.now();
   renderer.setAnimationLoop((now) => {
+    updateWeather(Math.min(0.1, (now - last) / 1000));
+    weatherExtras(now);
+    if (now - live.lastPoll > (estate && estate.speed > 60 ? 700 : 2000)) pollAgents();
+    animateAgents(now);
+    last = now;
     stepFlight(now);
     controls.update();
     marker.material.opacity = 0.6 + 0.4 * Math.sin(now / 250);

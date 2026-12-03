@@ -76,28 +76,37 @@ class BaselineManagement:
     _forced: dict[str, date] = field(default_factory=dict)  # block -> forced blossom date
     _rain_since: dict[str, float] = field(default_factory=dict)
 
+    def _p(self, key: str, default):
+        """The policy in force (set each morning by the estate), else the old constant."""
+        pol = getattr(self, "pol", None)
+        return default if pol is None else pol.get(key, default)
+
     def irrigation_for(self, day: date, coffee: CoffeeModel) -> np.ndarray:
         """mm of irrigation per block (BLOCKS order) to apply today."""
         plan = np.zeros(len(BLOCKS))
         for i, b in enumerate(BLOCKS):
             reason = None
-            due_rb = "RB" in b.plantings and day >= date(day.year, *self.robusta_deadline)
-            due_ar = "AR" in b.plantings and day >= date(day.year, *self.arabica_deadline)
+            rb_by = self._p("robusta_blossom_by", self.robusta_deadline)
+            ar_by = self._p("arabica_blossom_by", self.arabica_deadline)
+            due_rb = "RB" in b.plantings and day >= date(day.year, *rb_by)
+            due_ar = "AR" in b.plantings and day >= date(day.year, *ar_by)
             if day.month <= 4 and (
                 (due_rb and coffee.unblossomed(b.code, "RB"))
                 or (due_ar and coffee.unblossomed(b.code, "AR"))
             ):
                 if b.code not in self._forced or self._forced[b.code].year != day.year:
-                    plan[i], reason = BLOSSOM_IRRIGATION_MM, "blossom"
+                    plan[i], reason = self._p("blossom_mm", BLOSSOM_IRRIGATION_MM), "blossom"
                     self._forced[b.code] = day
                     self._rain_since[b.code] = 0.0
             elif (
                 b.code in self._forced
                 and self._forced[b.code].year == day.year
-                and day == self._forced[b.code] + timedelta(days=BACKING_AFTER_DAYS)
+                and day
+                == self._forced[b.code]
+                + timedelta(days=self._p("backing_after_days", BACKING_AFTER_DAYS))
                 and self._rain_since.get(b.code, 0.0) < BACKING_RAIN_MM
             ):
-                plan[i], reason = BACKING_IRRIGATION_MM, "backing"
+                plan[i], reason = self._p("backing_mm", BACKING_IRRIGATION_MM), "backing"
             if reason:
                 self.log.append(
                     {"date": day, "block_code": b.code, "mm": plan[i], "reason": reason}
@@ -119,7 +128,12 @@ class BaselineManagement:
     # --- harvest -----------------------------------------------------------------
 
     def plan_picking(
-        self, day: date, coffee: CoffeeModel, harvest: HarvestModel, rain_mm: float
+        self,
+        day: date,
+        coffee: CoffeeModel,
+        harvest: HarvestModel,
+        rain_mm: float,
+        forced: dict[str, int] | None = None,
     ) -> dict[str, list[str]]:
         """Send today's pickers where the ripe crop is.
 
@@ -129,24 +143,49 @@ class BaselineManagement:
         (largest-remainder, so every picker is placed). Over-ripe cherry counts
         double -- it falls soon, so it's the most urgent.
         """
-        if rain_mm > NO_PICKING_RAIN_MM:
+        if rain_mm > self._p("picking_rain_cutoff_mm", NO_PICKING_RAIN_MM):
             return {}
         pickers = harvest.available_pickers(day)
+        cap = self._p("max_pickers", None)
+        if cap is not None:
+            pickers = pickers[:cap]
         if not pickers:
             return {}
+        out: dict[str, list[str]] = {}
+        # Your orders first: N pickers to a block, shared between its varieties by ripe crop.
+        for block, n in (forced or {}).items():
+            units = [u for u in coffee.units if u.block.code == block]
+            ripe = {u.code: u.ripe_kg + 2 * u.overripe_kg for u in units}
+            if not units or not pickers:
+                continue
+            n = min(n, len(pickers))
+            share = (
+                apportion(n, {k: max(v, 1e-6) for k, v in ripe.items()})
+                if len(units) > 1
+                else {units[0].code: n}
+            )
+            for code, k in share.items():
+                out[code], pickers = out.get(code, []) + pickers[:k], pickers[k:]
+        threshold = self._p("ripe_threshold_kg_per_plant", MIN_PICKABLE_KG_PER_PLANT)
+        priority = self._p("block_priority", {})
         need: dict[str, int] = {}
         for u in coffee.units:
+            if u.code in out:
+                continue
             plants = harvest.plants[u.code]
-            if (u.ripe_kg + u.overripe_kg) / plants < MIN_PICKABLE_KG_PER_PLANT:
+            if (u.ripe_kg + u.overripe_kg) / plants < threshold:
                 continue
             urgent_kg = u.ripe_kg + 2 * u.overripe_kg
-            need[u.code] = max(1, math.ceil(urgent_kg / harvest.expected_rate(u.code, coffee)))
-        if not need:
-            return {}
+            weight = float(priority.get(u.block.code, 1)) if priority else 1
+            need[u.code] = max(
+                1, math.ceil(weight * urgent_kg / harvest.expected_rate(u.code, coffee))
+            )
+        if not need or not pickers:
+            return out
         if sum(need.values()) > len(pickers):
             need = {k: v for k, v in apportion(len(pickers), need).items() if v}
         order = iter(pickers)
-        return {code: [next(order) for _ in range(n)] for code, n in need.items()}
+        return out | {code: [next(order) for _ in range(n)] for code, n in need.items()}
 
     # --- inventory ---------------------------------------------------------------
 
@@ -179,9 +218,10 @@ class BaselineManagement:
         Scouting is *sampling*: the keeper inspects SCOUT_SAMPLE berries or leaves per
         block, so decisions rest on a noisy estimate, never on the true infestation.
         """
-        if not self.ipm_enabled:
+        if not self.ipm_enabled or not self._p("ipm", True):
             pests.trapping = False
             return
+        pests.trapping = True
 
         def use(item: str, qty: float, block: str | None, note: str) -> None:
             if day < ledger_from or qty <= 0:
@@ -210,8 +250,9 @@ class BaselineManagement:
             if is_scouting_day and sprayable:
                 bored = max(rng.binomial(SCOUT_SAMPLE, p.infestation) for p in units) / SCOUT_SAMPLE
                 hosts = sum(coffee.susceptible_kg(p.code) for p in units)
-                due = day - last.get("beauveria", date.min) >= timedelta(days=BEAUVERIA_GAP_DAYS)
-                if bored >= CBB_THRESHOLD and hosts > 0 and due:
+                gap = self._p("beauveria_gap_days", BEAUVERIA_GAP_DAYS)
+                due = day - last.get("beauveria", date.min) >= timedelta(days=gap)
+                if bored >= self._p("borer_threshold", CBB_THRESHOLD) and hosts > 0 and due:
                     pests.spray_beauveria(b.code, day)
                     last["beauveria"] = day
                     kg = BEAUVERIA_KG_PER_ACRE * acres
@@ -224,8 +265,10 @@ class BaselineManagement:
             if is_scouting_day and sprayable and arabica:
                 p = arabica[0]
                 rusted = rng.binomial(SCOUT_SAMPLE, p.rust_incidence) / SCOUT_SAMPLE
-                due = day - last.get("bordeaux", date.min) >= timedelta(days=BORDEAUX_GAP_DAYS)
-                if rusted >= RUST_THRESHOLD and p.rust_risk() >= RUST_RISK_THRESHOLD and due:
+                gap = self._p("bordeaux_gap_days", BORDEAUX_GAP_DAYS)
+                due = day - last.get("bordeaux", date.min) >= timedelta(days=gap)
+                risky = p.rust_risk() >= self._p("rust_risk_threshold", RUST_RISK_THRESHOLD)
+                if rusted >= self._p("rust_threshold", RUST_THRESHOLD) and risky and due:
                     pests.spray_bordeaux(b.code)
                     last["bordeaux"] = day
                     for item in ("CU-SULPHATE", "LIME"):
@@ -237,7 +280,8 @@ class BaselineManagement:
             # Field hygiene: once a block's harvest is over, collect the fallen berries.
             season = day.year if day.month <= 6 else day.year + 1
             done = all(harvest_over(coffee, p.code) for p in units)
-            if 2 <= day.month <= 5 and done and units[0].gleaned_season != season:
+            gleaning = self._p("gleaning", True)
+            if gleaning and 2 <= day.month <= 5 and done and units[0].gleaned_season != season:
                 pests.glean(b.code, season)
                 self.ipm_log.append({"day": day, "block_code": b.code, "action": "gleaning",
                                      "scouted": None})  # fmt: skip

@@ -116,7 +116,9 @@ class HarvestModel:
 
     def available_pickers(self, day: date) -> list[str]:
         """Workers who turn up to pick today (before attendance is applied: all)."""
-        if day.weekday() == 6:  # Sunday off
+        pol = getattr(self, "pol", None)
+        days = pol["picking_days"] if pol else (0, 1, 2, 3, 4, 5)
+        if day.weekday() not in days:  # Sunday off (or whatever the policy says)
             return []
         if SEASON_START <= day <= SEASON_END:
             pool = [w for w in self.workers if w.role == "picker"]
@@ -152,31 +154,40 @@ class HarvestModel:
             # Everyone's weight shrinks in proportion if the branches ran out first.
             scale = field_total / sum(capacity.values())
             picks = [(w, round(c * scale, 2)) for w, c in capacity.items() if c * scale >= 0.01]
-            field_kg = sum(kg for _, kg in picks)
-            u = coffee.unit(unit_code)
-            loss = self.rng.uniform(*RECEIVING_LOSS)
-            batch = Batch(
-                code=f"HB-{day:%Y%m%d}-{u.block.code}-{u.variety}",
-                block_code=u.block.code,
-                variety=u.variety,
-                harvested_on=day,
-                field_kg=field_kg,
-                cherry_kg=round(field_kg * (1 - loss), 2),
-                overripe_kg=round(overripe, 2),
-                method=PROCESSING_METHOD[u.variety],
-                picks=picks,
-            )
-            self.batches.append(batch)
-            rows.append(
-                {
-                    "block_code": u.block.code,
-                    "variety": u.variety,
-                    "pickers": len(picks),
-                    "picked_kg": field_kg,
-                    "overripe_kg": overripe,
-                }
-            )
+            rows.append(self.book(day, unit_code, picks, overripe, coffee))
         return rows
+
+    def book(
+        self,
+        day: date,
+        unit_code: str,
+        picks: list[tuple[str, float]],
+        overripe: float,
+        coffee: CoffeeModel,
+    ) -> dict:
+        """Receive a unit's picked cherry as today's batch (picks: each picker's field kg)."""
+        field_kg = sum(kg for _, kg in picks)
+        u = coffee.unit(unit_code)
+        loss = self.rng.uniform(*RECEIVING_LOSS)
+        batch = Batch(
+            code=f"HB-{day:%Y%m%d}-{u.block.code}-{u.variety}",
+            block_code=u.block.code,
+            variety=u.variety,
+            harvested_on=day,
+            field_kg=field_kg,
+            cherry_kg=round(field_kg * (1 - loss), 2),
+            overripe_kg=round(overripe, 2),
+            method=PROCESSING_METHOD[u.variety],
+            picks=picks,
+        )
+        self.batches.append(batch)
+        return {
+            "block_code": u.block.code,
+            "variety": u.variety,
+            "pickers": len(picks),
+            "picked_kg": field_kg,
+            "overripe_kg": overripe,
+        }
 
     # --- processing ------------------------------------------------------------
 
@@ -210,7 +221,9 @@ class HarvestModel:
                 b.drying_credit += credit
                 if b.drying_credit >= DRYING_DAYS_NEEDED[b.method]:
                     b.status, b.stored_on = "stored", day
-                    b.output_kg = round(b.cherry_kg * OUTTURN[b.method], 2)
+                    # mould on the yard (an introduced outbreak) costs part of the outturn
+                    loss = getattr(b, "quality_loss", 0.0)
+                    b.output_kg = round(b.cherry_kg * OUTTURN[b.method] * (1 - loss), 2)
 
         # Dried coffee sits in bulk in the store; it's bagged when the lorry comes, one
         # lot per processing method (parchment and dry cherry are never mixed).
@@ -222,19 +235,31 @@ class HarvestModel:
                 if not lot:
                     continue
                 kg = sum(b.output_kg or 0 for b in lot)
-                self._use(day, "JUTE-BAG", math.ceil(kg / BAG_KG),
-                          notes=f"bagging {kg:.0f} kg {method} for dispatch")  # fmt: skip
+                self._use(
+                    day,
+                    "JUTE-BAG",
+                    math.ceil(kg / BAG_KG),
+                    notes=f"bagging {kg:.0f} kg {method} for dispatch",
+                )
             for b in ready:
                 b.status, b.dispatched_on = "dispatched", day
             if ready:
                 dispatched = True
-                self._use(day, "DIESEL", DIESEL_L_PER_LORRY_TRIP,
-                          notes=f"lorry to curing works ({len(ready)} batches)")  # fmt: skip
+                self._use(
+                    day,
+                    "DIESEL",
+                    DIESEL_L_PER_LORRY_TRIP,
+                    notes=f"lorry to curing works ({len(ready)} batches)",
+                )
 
         # The pulper's diesel is written up once a day, not per batch.
         if pulped:
-            self._use(day, "DIESEL", pulped / 100 * DIESEL_L_PER_100KG_PULPED,
-                      notes=f"pulper, {pulped:.0f} kg cherry")  # fmt: skip
+            self._use(
+                day,
+                "DIESEL",
+                pulped / 100 * DIESEL_L_PER_100KG_PULPED,
+                notes=f"pulper, {pulped:.0f} kg cherry",
+            )
         return {
             "pulped_kg": pulped,
             "drying_batches": sum(b.status == "drying" for b in self.batches),

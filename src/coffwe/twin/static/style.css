@@ -142,7 +142,7 @@ summary.area { font-weight: 600; }
 .legend:empty { display: none; }
 .ramp { width: 120px; height: 10px; border-radius: 3px; display: inline-block; }
 .hint {
-  position: absolute; top: 14px; right: 60px; font-size: 12px; color: #fff;
+  position: absolute; bottom: 54px; right: 12px; font-size: 12px; color: #fff;
   text-shadow: 0 0 3px #000;
 }
 .loading {
@@ -167,3 +167,57 @@ summary.area { font-weight: 600; }
 .spark { display: block; margin-top: 6px; }
 .spark .grid { stroke: var(--line); stroke-width: 1; }
 .toolbar { flex-wrap: wrap; max-width: calc(100% - 20px); }
+
+.estate-controls { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
+.estate-controls button, .estate-controls select {
+  font: inherit; font-size: 12px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; cursor: pointer;
+}
+
+.drawer {
+  position: absolute; top: 56px; right: 10px; width: min(420px, calc(100% - 20px)); max-height: calc(100% - 70px);
+  overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); padding: 10px 14px 14px; z-index: 6; font-size: 13px;
+}
+.drawer[hidden] { display: none; }
+.drawer-head { display: flex; align-items: center; gap: 8px; position: sticky; top: -10px; background: var(--panel); padding: 4px 0; }
+.drawer-head .close { margin-left: auto; }
+.drawer h4 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.drawer .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.drawer input[type=number] { width: 64px; }
+.drawer input, .drawer select, .drawer button, .estate-controls button {
+  font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px;
+}
+.drawer button { cursor: pointer; }
+.drawer button.primary, #sliders-apply, #scenario-go, #climate-go, #w-add, #pest-go { background: var(--accent); color: #fff; border-color: var(--accent); }
+.sliders label { display: grid; grid-template-columns: 90px 1fr 44px 34px; align-items: center; gap: 6px; margin: 3px 0; }
+.sliders output { text-align: right; font-variant-numeric: tabular-nums; }
+.ctl-log .ctl { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 6px 0; background: var(--bg); }
+.ctl-log .ctl .meta { color: var(--muted); font-size: 12px; }
+.ctl-log .ctl button { float: right; font-size: 12px; }
+.picking #scene { cursor: crosshair; }
+
+.tabs { display: flex; gap: 4px; margin: 6px 0 8px; flex-wrap: wrap; }
+.tabs button { padding: 3px 10px; border-radius: 999px; }
+.tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.rec { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: 6px 8px; margin: 8px 0; background: var(--bg); }
+.rec.urgent { border-left-color: #d0453a; } .rec.act { border-left-color: #e2a03a; } .rec.watch { border-left-color: #7fa7c9; }
+.rec .ev { color: var(--muted); font-size: 12px; margin: 2px 0 4px; }
+.rec ul { margin: 4px 0 0; padding-left: 16px; }
+.rec li { margin: 3px 0; }
+.rec li button { font-size: 12px; margin-left: 4px; }
+.sev { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 999px; color: #fff; }
+.sev.urgent { background: #d0453a; } .sev.act { background: #e2a03a; } .sev.watch { background: #7fa7c9; }
+.pol { display: grid; grid-template-columns: 1fr 120px; gap: 4px 8px; align-items: center; margin: 2px 0; }
+.pol .help { grid-column: 1 / -1; color: var(--muted); font-size: 11px; margin-top: -2px; }
+.pol input[type=text] { width: 120px; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.grid td, table.grid th { padding: 2px 3px; border-bottom: 1px solid var(--line); text-align: left; }
+table.grid input { width: 100%; box-sizing: border-box; }
+table.grid input[type=number] { width: 58px; }
+
+.ent .doing { font-size: 11px; }
+
+.flash { animation: flash 1.6s ease-out; border-radius: 4px; padding: 0 3px; }
+@keyframes flash { from { background: #ffd23f; color: #000; } to { background: transparent; } }
+.small { font-size: 11px; }

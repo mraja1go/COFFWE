@@ -1,4 +1,4 @@
-# Progress checkpoint — 2026-12-01 (Phase 4 M2)
+# Progress checkpoint — 2026-12-02 (Phase 4 M3 built, not yet committed)
 
 Read this first when resuming in a new terminal/session. For the big picture see `README.md`; for the full original roadmap see `docs/plan-phase-0.md`; for the estate itself see `docs/estate-concept.md`.
 
@@ -198,7 +198,49 @@ M1 committed and pushed as `cab9339`.
 - Dev DB clock set to **15 Dec 2026** (mid-harvest) for viewing: `uv run python data/scratch/set_clock.py 2026-12-15T10:00` (scratch helper).
 - 281 tests pass.
 
-**Next:** M3 — the live estate service with your policies and direct orders.
+M2 committed and pushed as `3431b12`.
+
+**Phase 4 M3 — the living estate + your controls: in progress (not yet committed)**
+M3 is split: M3a steppable estate + live service · M3b live sensors · M3c controls (Nature + Manage panels) · M3d weather you can see · M3e the working estate (agents, trackers).
+
+*M3a — done.*
+- `sim/estate.py` — `Estate`: the whole simulation one **hour** at a time (`step_hour`, `step_day`, `step_until(t)`, `now`); day-start decisions at hour 0, the daily models after hour 23; `WeatherFeed` generates weather a calendar year at a time (identical to batch). Workers' days and the daily entity status are now produced inside the day step; water (`WaterModel`) and wildlife (`WildlifeModel`) step hourly inside the estate. `engine.run` = step every hour + write — **byte-for-byte the same outputs** (regression fingerprints in `tests/golden/`, `python -m coffwe.sim fingerprint [--write]`; re-recorded once, on purpose, when wildlife/water became stepping models: wildlife draws in a different order, water differs by float rounding ≤0.05 m³).
+- Found and fixed two determinism bugs from M1/M2: plant placement seeded with Python's per-process `hash()` (the simulator and twin could lay out blocks differently!) → crc32; pickers' reports iterated a `set` → sorted. Test: placement identical across processes with different PYTHONHASHSEED.
+- `Estate.trim(before)` forgets output logs already in Postgres (only logs no model reads back).
+- `sim/db.py` — `LiveWriter.write_day`: one finished day into Postgres (new rows + updates for batches that moved on, ended colonies, replaced queens, machine status), sharing COPY helpers with the bulk writer.
+- `live/` — `LiveClock` (anchor: estate time S at wall time W, speed, running; mirrored into `estate_clock` and the retained MQTT clock), `LiveEstate` (bootstrap: simulate 1 Jan 2026 → today ~20 s, write history in bulk, continue in real time; tick: simulate the hours the clock passed + 2 h lookahead, write finished days, trim, **checkpoint** = pickled estate, atomic). Restart resumes where it stopped (`--catch-up` jumps to the real date).
+- `python -m coffwe.live run [--speed N] [--fresh] [--catch-up] [--no-sensors]` runs the estate **and** the twin web app (one process); `GET /api/estate`, `POST /api/estate/clock {speed|running}`; header controls ⏸ / speed 1×…86,400×.
+
+*M3b — done.*
+- `feed/live_devices.py` — the Phase 3 devices made stateful (same constants): drift, noise, spikes, stuck episodes, clogged gauge + tipping-bucket remainder, detector/motion errors; station battery + brown-out, Gilbert–Elliott radio, store-and-forward buffer with late bursts, duplicates, seq.
+- `live/feed.py` — each simulated hour → true value of all 65 sensors → 15-min readings (states interpolated to the next hour = why the estate runs 2 h ahead; amounts split) → queue by delivery time → published from **per-station MQTT clients** (last-will offline) when the clock reaches them; ingestion stores them as before. Fresh starts backfill the sensors' last 3 days. Fault labels → `data/live/labels/<day>.parquet` (Phase 6).
+- `coffwe.live` starts Mosquitto + ingestion itself if needed (own process groups, pid file, leftovers cleaned on next start) and stops them on exit.
+- Live check: 20k readings MQTT → TimescaleDB, late bursts and out-of-range spikes flagged as in Phase 3; twin header shows live weather again.
+- 294 tests pass (incl. checkpoint/resume exactness, live days = straight simulation, live devices behaviour, feed interpolation, clean throwaway DB `coffwe_live_test`).
+
+**How to run now:** `uv run python -m coffwe.live run` (resumes; first time bootstraps) → http://127.0.0.1:8000. Don't also run `feed run` / `twin serve` — this replaces them.
+
+*M3c — done (your controls).* Every control is a dated record in the estate's **control book** (`sim/controls.py`), consulted where it acts; audit trail in `control_log`; all no-ops by default (fingerprints prove it).
+- **Nature panel** (simulator side): weather sliders (temp, rain, cloud, wind, humidity), scenarios (drought, failed/heavy monsoon, cloudburst, heat wave, storm, harvest rain), climate shift, weather calendar; **introduced outbreaks** at a spot or random bush — rust and berry borer (block model raised by exactly what the plants got), **white stem borer** (new: tunnels Arabica stems, kills in ~8 months, spreads to sunny neighbours in Apr–May/Oct–Dec flights; twice-yearly tracing + uprooting policy), pepper quick wilt, areca koleroga, mould on the drying yard (outturn loss).
+- **Manage panel** (twin side): 34 **policies** (`sim/policy.py`; defaults = the old constants) — harvest & workers, water (incl. new dry-season irrigation limited by the reservoir), pests & disease, hives & cattle (incl. sugar feeding), soil tests, machine service; **orders** — irrigate, spray, fertilize, picking crews, hive work, service/repair, replant, soil test; **fertilizer calendar** + **soil fertility** (`sim/nutrients.py`: N/P/K/pH per block, mineralisation, uptake, leaching, acidification, slow release; shortfalls cost fruit set, vigour and rust resistance; the default organic-leaning calendar keeps every block sufficient, so the baseline crop is unchanged); `soil_tests` table (lab error).
+- **Advisor** (`twin/advisor.py` + knowledge base `twin/knowledge.py`): rules over what the estate *knows* (scouting, soil-moisture sensors, soil tests, maintenance log, beekeeper's records) → recommendations with evidence, severity and one-click orders. Seed of Phase 5.
+- Fixes on the way: hive "low stores" threshold (an M2 edit had silently missed — now below 0.6 kg); new inventory items MOP and NEEM-CAKE.
+- Migrations `8e37db4bc022` (control_log), `b18fcdb01efc` (soil_tests).
+
+*M3d — done (weather you can see).* Sun position from the estate clock (real solar geometry for 13.4°N), dawn/dusk/night sky, cloudiness from the solar sensor, drifting clouds, rain streaks from the rain gauge, trees and palms swaying with the measured wind (vertex shader). All from the twin's *observed* weather.
+
+*M3e — done (the working estate).* In the live estate (only: batch runs and golden fingerprints are untouched), everyone and everything moves minute by minute (`sim/agents.py`, `sim/paths.py`):
+- **Paths**: the 5 m terrain grid as a walkable graph (roads 1.0, inside blocks 1.8, buildings 4.0, water/outside impassable, a gate lane); shortest routes from ~30 hubs precomputed with Dijkstra.
+- **Agents decide picking**: the manager sends crews at dawn (`plan_picking`); pickers walk to their block, pick bush by bush (nearest ripe bush not yet claimed), carry 14 kg baskets to the collection point to be weighed, take breaks and lunch. Their weighed baskets *are* the harvest book; a picked bush regrows ripe cherry over ~12 days (`picked_on`). Field gangs spray/weed/fertilize/scout, supervisors, the lab, workshop, milkers, the beekeeper, the night watchman; cows graze the paddock and go to the shed; hens; tiller, pickup and the collection lorry drive.
+- **Elephants**: the corridor model's visits become herds browsing along the outside of the fence at night.
+- **Workers' live data** in the navigator (new PEOPLE branch): what they're doing now, started/finished, worked, breaks, picked so far (weighed), in the basket now, walked today, live coordinates — read from the track *as of the estate clock*.
+- **Trackers** (the "known" view): worker Bluetooth badges heard by zone gateways (every 5 min, ~10% missed — zone only), GPS on the tiller and pickup (1/min, ±4 m), cow GPS collars (every 15 min, ±8 m) → MQTT `…/track` → ingestion → `tracker_pings` hypertable (migration `2fb2d11a8158`) → `/api/agents?view=known`. The twin's **Movement** switch: *truth* (simulator) vs *tracked* (zone rings with people spread inside, GPS points).
+- **Sensors live** in each station's panel: every reading as it arrives, changed values flash.
+- **Weather extras** from what sensors report: wet ground and puddles (build with reported rain, dry over hours), dawn mist (RH ≥ 95% and a low sun), lightning in storms, sprinklers over blocks being irrigated.
+- On the day the estate switches from batch to agents, the dawn manager may find nothing worth a round (the batch picked at dusk), so a fresh live estate attaches its agents from *yesterday*: that gap lands in history, not today.
+- 321 tests pass (`tests/test_agents.py` new).
+
+**Next:** commit M3 (on your go-ahead), then M4 — the twin on the live estate: reconciliation of interventions and physics-informed estimation.
 
 ## Open decisions already made (don't re-ask)
 

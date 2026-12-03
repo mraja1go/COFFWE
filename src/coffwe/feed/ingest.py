@@ -30,7 +30,7 @@ import pandas as pd
 import psycopg
 from pydantic import ValidationError
 
-from coffwe.feed.schema import CLOCK_TOPIC, ClockState, parse_reading
+from coffwe.feed.schema import CLOCK_TOPIC, ClockState, TrackPing, parse_reading
 from coffwe.feed.truth import REPORT_MINUTES
 
 LATE_AFTER = timedelta(minutes=2 * REPORT_MINUTES)
@@ -98,9 +98,10 @@ class Batch:
     station_seen: dict[int, datetime] = field(default_factory=dict)
     statuses: list[tuple[int, datetime, str]] = field(default_factory=list)
     rejects: list[tuple[datetime, str, str, str]] = field(default_factory=list)
+    tracks: list[tuple] = field(default_factory=list)  # tracker pings (badges, GPS)
 
     def __len__(self) -> int:
-        return len(self.cols[0]) + len(self.statuses) + len(self.rejects)
+        return len(self.cols[0]) + len(self.statuses) + len(self.rejects) + len(self.tracks)
 
 
 def classify(reading, info: SensorInfo, received_at: datetime) -> tuple[str, bool]:
@@ -151,6 +152,8 @@ class Ingestor:
         parts = topic.split("/")
         if len(parts) == 5 and parts[4] == "status":
             self._status(topic, parts[3], payload)
+        elif len(parts) == 5 and parts[4] == "track":
+            self._track(topic, payload)
         elif len(parts) == 5 and parts[4] not in ("clock",):
             self._reading(topic, payload)
         # cmd topics and clock/set are not ingestion's business
@@ -173,6 +176,18 @@ class Ingestor:
         when = self.now(datetime.now().astimezone())
         self._batch.statuses.append((station_id, when, state))
         self.stats["status_events"] += 1
+
+    def _track(self, topic: str, payload: bytes) -> None:
+        try:
+            p = TrackPing.model_validate_json(payload)
+        except ValidationError as err:
+            self._reject(topic, payload, f"schema: {err.errors()[0]['msg']}")
+            return
+        received = max(self.now(p.measured_at), p.measured_at)
+        self._batch.tracks.append(
+            (p.measured_at, p.device, p.entity, received, p.zone, p.x, p.y, p.battery_v)
+        )
+        self.stats["tracks"] = self.stats.get("tracks", 0) + 1
 
     def _reading(self, topic: str, payload: bytes) -> None:
         try:
@@ -234,6 +249,14 @@ class Ingestor:
                     " WHERE id = %s",
                     (seen, station_id),
                 )
+            if batch.tracks:
+                async with conn.cursor() as cur:
+                    await cur.executemany(
+                        "INSERT INTO tracker_pings (measured_at, device, entity, received_at,"
+                        " zone, x, y, battery_v) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+                        " ON CONFLICT DO NOTHING",
+                        batch.tracks,
+                    )
             if batch.rejects:
                 async with conn.cursor() as cur:
                     await cur.executemany(

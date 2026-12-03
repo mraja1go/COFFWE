@@ -1114,3 +1114,59 @@ class EntityState(Base):
     status: Mapped[str] = mapped_column(String(24))
     health: Mapped[float] = mapped_column(REAL)
     detail: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+
+
+class ControlLog(Base):
+    """The audit trail of the living estate: every control you (or the manager) made.
+
+    side: 'nature' (weather, introduced pests -- the simulator) or 'manage' (policies,
+    orders, the fertilizer plan -- what a real manager can do). Times are estate time.
+    """
+
+    __tablename__ = "control_log"
+
+    control_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    side: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(24))
+    params: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12))
+    result: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+
+
+class SoilTest(Base):
+    """A lab soil test of one block: plant-available N, P, K (kg/ha) and pH.
+
+    Measured with the lab's error -- what the estate *knows* about its soil fertility.
+    """
+
+    __tablename__ = "soil_tests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tested_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    n_kg_ha: Mapped[float]
+    p_kg_ha: Mapped[float]
+    k_kg_ha: Mapped[float]
+    ph: Mapped[float]
+    reason: Mapped[str | None] = mapped_column(String(40))
+
+
+class TrackerPing(Base):
+    """A position report from a tracker: a worker badge heard by a zone gateway (zone),
+    or a GPS fix from a vehicle or a cow collar (x, y in estate metres). A hypertable."""
+
+    __tablename__ = "tracker_pings"
+    __table_args__ = (Index("ix_tracker_pings_entity_time", "entity", "measured_at"),)
+
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    device: Mapped[str] = mapped_column(String(24), primary_key=True)
+    entity: Mapped[str] = mapped_column(String(48))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    zone: Mapped[str | None] = mapped_column(String(16))
+    x: Mapped[float | None]
+    y: Mapped[float | None]
+    battery_v: Mapped[float | None]

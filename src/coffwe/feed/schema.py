@@ -31,6 +31,26 @@ class Reading(BaseModel):
     sent_at: AwareDatetime | None = None
 
 
+class TrackPing(BaseModel):
+    """Where a tracked thing was: a worker's badge heard by a zone gateway (zone only), or
+    a GPS fix from a vehicle or a cow collar (x, y in estate metres). Published on
+    coffwe/v1/<site>/<gateway>/track."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    device: str = Field(min_length=3, max_length=24)  # "BADGE-W020", "GPS-TILLER-01", "COLLAR-C04"
+    entity: str = Field(min_length=3, max_length=48)  # "worker:W020"
+    measured_at: AwareDatetime
+    sent_at: AwareDatetime | None = None
+    zone: str | None = Field(default=None, max_length=16)  # badges: the gateway's zone
+    x: float | None = None  # GPS fixes
+    y: float | None = None
+    battery_v: float | None = Field(default=None, ge=0, le=16)  # vehicle GPS: the 12 V supply
+
+
+def track_topic(site: str, gateway: str) -> str:
+    return f"{TOPIC_ROOT}/{site}/{gateway}/track"
+
+
 class StationStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -85,8 +105,10 @@ __all__ = [
     "ClockState",
     "Reading",
     "StationStatus",
+    "TrackPing",
     "datetime",
     "parse_reading",
     "reading_topic",
     "status_topic",
+    "track_topic",
 ]

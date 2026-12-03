@@ -66,12 +66,17 @@ uv run python -m coffwe.feed bridge             # the real thing (5 GiB/month gu
 uv run python -m coffwe.feed bridge-check       # pull a few envelopes back
 ```
 
-Digital twin (3D web app):
+The living estate and its digital twin (3D web app, live sensors, your controls):
 
 ```bash
-uv run python -m coffwe.twin build-world   # place every pilot entity (after migrating)
-uv run python -m coffwe.twin serve         # http://127.0.0.1:8000
+uv run python -m coffwe.live run           # http://127.0.0.1:8000 (resumes; first run simulates 2026 to today)
+uv run python -m coffwe.live run --speed 3600   # an estate hour per second (or use the header controls)
+uv run python -m coffwe.live run --fresh   # start the estate over
+# In the twin: PEOPLE in the navigator (each worker's day, live); Movement: truth vs tracked
+uv run python -m coffwe.sim fingerprint    # has the simulation's behaviour changed?
 ```
+
+It starts Mosquitto and ingestion itself when needed. In the app: 🌦 Nature (weather, climate, pests — the simulator) and 🧑‍🌾 Manage (advisor, policies, fertilizer calendar, orders — the estate's management).
 
 ## Task autonomy
 

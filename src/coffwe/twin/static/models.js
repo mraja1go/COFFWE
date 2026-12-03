@@ -173,6 +173,21 @@ export function cow({ coat = "#7a4a2c", male = false } = {}) {
   });
 }
 
+// Asian elephant: grey bulk, pillar legs, trunk to the ground, small ears; tuskers have tusks.
+export function elephant(tusker = false) {
+  return memo(`elephant:${tusker}`, () => {
+    const k = new Kit(), grey = "#6e6a66", dark = "#4f4b47";
+    k.ball(1, grey, [0, 2.0, 0], [1.7, 1.15, 0.95], 1); // body
+    k.ball(0.75, grey, [1.65, 2.35, 0], [0.8, 0.85, 0.7], 1); // head
+    k.add(new THREE.CylinderGeometry(0.16, 0.1, 1.9, 8), dark, [2.15, 1.35, 0], [0, 0, 0.18]); // trunk
+    for (const z of [-0.55, 0.55]) k.box(0.1, 0.75, 0.55, dark, [1.35, 2.45, z], [0, z * 0.6, 0]); // ears
+    for (const [x, z] of [[0.9, 0.45], [0.9, -0.45], [-0.9, 0.45], [-0.9, -0.45]]) k.cyl(0.28, 0.3, 1.4, grey, [x, 0.7, z]);
+    k.cyl(0.04, 0.02, 0.9, dark, [-1.65, 1.7, 0], [0, 0, -0.4], 5); // tail
+    if (tusker) for (const z of [-0.22, 0.22]) k.add(new THREE.ConeGeometry(0.07, 0.8, 6), "#efe6d2", [2.05, 1.85, z], [0, 0, -1.9]);
+    return k.build();
+  });
+}
+
 export function hen() {
   return memo("hen", () => {
     const k = new Kit();
@@ -264,6 +279,14 @@ export function machine(code, type) {
         k.box(0.15, 0.25, 1.85, "#555", [2.6, 0.75, 0]); // bumper
         for (const z of [-0.65, 0.65]) k.box(0.05, 0.12, 0.25, "#fff6c0", [2.56, 1.15, z]);
         for (const x of [1.65, -1.6]) for (const z of [-0.88, 0.88]) k.wheel(0.42, 0.3, [x, 0.42, z]);
+        break;
+      }
+      case "LORRY": { // the curing works' lorry, on dispatch days
+        k.box(2.4, 2.2, 2.3, "#2f6f9f", [3.2, 1.6, 0]); // cab
+        k.box(0.06, 0.9, 2.0, "#2c3e50", [4.42, 2.0, 0]); // windscreen
+        k.box(6.0, 2.6, 2.4, "#c9b37e", [-1.2, 1.9, 0]); // cargo body
+        k.box(8.8, 0.35, 2.2, "#2a2a2a", [0.4, 0.55, 0]); // chassis
+        for (const x of [3.0, -1.0, -3.2]) for (const z of [-1.05, 1.05]) k.wheel(0.55, 0.35, [x, 0.55, z]);
         break;
       }
       case "TILLER": { // power tiller (walk-behind tractor) towing a trailer

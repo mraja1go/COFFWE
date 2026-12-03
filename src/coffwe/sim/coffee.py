@@ -144,6 +144,7 @@ class CoffeeModel:
         # Hooks set by the pest model (M6); neutral defaults leave the crop untouched.
         self.borer_infestation: dict[str, float] = {}  # unit -> share of berries bored
         self.leaf_health: dict[str, float] = {}  # unit -> 1 healthy .. lower = rust-damaged
+        self.nutrition: dict[str, float] = {}  # unit -> 1 well fed .. lower = soil short of N/P/K
         self._new_bud_year(self.units)
 
     def _new_bud_year(self, units: list[Unit]) -> None:
@@ -225,6 +226,7 @@ class CoffeeModel:
             self._new_bud_year(self.units)
 
         index = {b.code: i for i, b in enumerate(self.blocks)}
+        nutrition = getattr(self, "nutrition", None) or {}  # (older checkpoints lack it)
         rows = []
         for u in self.units:
             i = index[u.block.code]
@@ -256,6 +258,7 @@ class CoffeeModel:
                         * shade_yield_factor(u.block.shade_pct)
                         * u.year_factor
                         * share
+                        * nutrition.get(u.code, 1.0)  # a hungry soil sets less fruit
                     )
                     cohort = Cohort(opened_on=day, flowers_share=share, potential_kg=potential)
                     if p.pollination_rain_mm is not None and rain_mm[i] > p.pollination_rain_mm:

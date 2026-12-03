@@ -53,6 +53,8 @@ select = ["E", "F", "I", "UP", "B"]
 "src/coffwe/estate_data.py" = ["E501"]
 # Markdown report templates: wrapping would change the generated text.
 "src/coffwe/feed/validate.py" = ["E501"]
+# The agronomy knowledge base is prose: advice reads best unbroken.
+"src/coffwe/twin/knowledge.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

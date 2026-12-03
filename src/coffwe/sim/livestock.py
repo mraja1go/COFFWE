@@ -551,13 +551,17 @@ class BeeModel:
         self.empty_since[c.hive_code] = day
 
     def _keeper(self, day: date, flow_code: str | None, recent_rain_mm: float) -> None:
-        if day.weekday() != 5:  # the keeper works the hives on Saturdays
+        pol = getattr(self, "pol", None) or {}
+        if day.weekday() != pol.get("hive_round_day", 5):  # the keeper's day: Saturdays
             return
+        min_kg = pol.get("honey_min_kg", HARVEST_MIN_KG)
+        leave = pol.get("honey_leave_kg", HARVEST_LEAVE_KG)
+        gap = pol.get("honey_min_gap_days", HARVEST_MIN_GAP_DAYS)
         for c in self.living():
             since = (day - self.last_harvest.get(c.hive_code, date.min)).days
-            if c.stores_kg >= HARVEST_MIN_KG and since >= HARVEST_MIN_GAP_DAYS:
-                kg = round(c.stores_kg - HARVEST_LEAVE_KG, 2)
-                c.stores_kg = HARVEST_LEAVE_KG
+            if c.stores_kg >= min_kg and since >= gap:
+                kg = round(c.stores_kg - leave, 2)
+                c.stores_kg = leave
                 self.last_harvest[c.hive_code] = day
                 moisture = float(np.clip(20.0 + recent_rain_mm / 20, 18, 26))
                 self.harvests.append(
@@ -573,6 +577,14 @@ class BeeModel:
                         "harvested_by_code": BEEKEEPER_CODE,
                     }
                 )
+        if pol.get("sugar_feeding"):  # sugar syrup for colonies short of stores
+            for c in self.living():
+                if c.stores_kg < pol["sugar_feed_below_kg"]:
+                    c.stores_kg += pol["sugar_feed_kg"]
+                    self.feedings = getattr(self, "feedings", [])
+                    self.feedings.append(
+                        {"day": day, "hive_code": c.hive_code, "sugar_kg": pol["sugar_feed_kg"]}
+                    )
         # Re-stock one long-empty box per week by splitting the strongest colony, in a flow.
         if flow_code is None:
             return

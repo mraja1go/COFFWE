@@ -47,11 +47,14 @@ ACTIVITY = {
 }
 SEVEN_DAY_ROLES = {"watchman", "livestock_keeper"}  # animals and security don't take Sundays
 SICK_PER_DAY = 0.02
+LOW_STORES_KG = 0.6  # an Apis cerana colony normally holds 1-2 kg; below this it's hungry
 LEAVE_PER_DAY = 0.012
 BLOCK_CODES = ("B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10")
 
 
-def worker_days(rng, start: date, end: date, batches, scouting: list[dict]) -> list[dict]:
+def worker_days(
+    rng, start: date, end: date, batches, scouting: list[dict], day_off: int = 6
+) -> list[dict]:
     """Where each worker was each day and what they did."""
     picked: dict[tuple[date, str], tuple[str, float]] = {}
     for b in batches:
@@ -60,7 +63,7 @@ def worker_days(rng, start: date, end: date, batches, scouting: list[dict]) -> l
             picked[(b.harvested_on, w)] = (prev[0], prev[1] + kg)
     scouted: dict[tuple[date, str], str] = {}
     for s in scouting:
-        if s["observer"] != "pickers":
+        if s["observer"] not in ("pickers", "tracing gang"):
             scouted.setdefault((s["day"], s["observer"]), s["tag"].split("-")[0])
     picking_blocks: dict[date, str] = {}
     for b in batches:
@@ -88,7 +91,7 @@ def worker_days(rng, start: date, end: date, batches, scouting: list[dict]) -> l
                     "activity": "pest scouting",
                     "location": scouted[(day, w.code)],
                 }
-            elif day.weekday() == 6 and w.role not in SEVEN_DAY_ROLES:
+            elif day.weekday() == day_off and w.role not in SEVEN_DAY_ROLES:
                 row |= {
                     "status": "day off",
                     "activity": "",
@@ -126,7 +129,11 @@ def worker_days(rng, start: date, end: date, batches, scouting: list[dict]) -> l
 
 
 def entity_days(
-    herd_rows: list[dict], health_events: list[dict], bees, machine_daily: list[dict]
+    herd_rows: list[dict],
+    health_events: list[dict],
+    bee_daily: list[dict],
+    colonies: list,
+    machine_daily: list[dict],
 ) -> list[dict]:
     rows: list[dict] = []
 
@@ -165,10 +172,10 @@ def entity_days(
         )
 
     # --- hives (a day with no living colony in a hive = an empty hive)
-    alive: dict[tuple[date, str], dict] = {(r["day"], r["hive_code"]): r for r in bees.daily}
+    alive: dict[tuple[date, str], dict] = {(r["day"], r["hive_code"]): r for r in bee_daily}
     days = sorted({d for d, _ in alive})
     ended = {}
-    for c in bees.colonies:
+    for c in colonies:
         if c.ended_on:
             ended.setdefault(c.hive_code, []).append((c.ended_on, c.end_reason))
     for day in days:
@@ -192,7 +199,7 @@ def entity_days(
                 "weak"
                 if strength < 3
                 else "low stores"
-                if stores < 2
+                if stores < LOW_STORES_KG
                 else "strong"
                 if strength >= 6
                 else "fair"
@@ -246,7 +253,42 @@ def worker_entity_rows(worker_rows: list[dict]) -> list[dict]:
                 "activity": r["activity"],
                 "location": r["location"],
                 "kg_picked": r["kg_picked"],
+                **{
+                    k: r[k]
+                    for k in (
+                        "started",
+                        "ended",
+                        "worked_min",
+                        "break_min",
+                        "baskets",
+                        "distance_m",
+                    )
+                    if k in r
+                },
             },
         }
         for r in worker_rows
     ]
+
+
+def agent_worker_row(rec: dict, day: date) -> dict:
+    """A worker's day as lived by the agent (live estate) -> the worker_daily shape."""
+    absent = rec.get("absent")
+    status = (
+        absent
+        if absent in ("day off", "sick", "on leave")
+        else ("at work" if rec.get("started") else "not needed")
+    )
+    row = {
+        "day": day,
+        "worker_code": rec["worker_code"],
+        "role": rec["role"],
+        "status": status,
+        "activity": "" if absent else rec.get("job", "work"),
+        "location": rec.get("where") or "away",
+        "kg_picked": rec.get("kg", 0.0),
+    }
+    for k in ("started", "ended", "worked_min", "break_min", "baskets", "distance_m"):
+        if rec.get(k) is not None:
+            row[k] = rec[k]
+    return row

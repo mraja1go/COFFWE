@@ -164,7 +164,9 @@ class MachineModel:
                 if self.rng.random() < failure_probability(m.model, m.usage, 1.0):
                     self._fail(day, m)
                 m.usage += 1.0
-        if (day.month, day.day) == PREVENTIVE_SERVICE_DAY:
+        pol = getattr(self, "pol", None)
+        service_day = tuple(pol["preventive_service_day"]) if pol else PREVENTIVE_SERVICE_DAY
+        if (day.month, day.day) == service_day:
             for code in PREVENTIVE_ASSETS:
                 m = self.machines[code]
                 if m.status == "operational":

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=health-1">
+  <link rel="stylesheet" href="/static/style.css?v=extras-1">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -18,7 +18,21 @@
       <span class="pill" title="COFFWE is an imaginary estate; the world is generated, not a real place">virtual estate</span></div>
     <div id="weather" class="weather"></div>
     <div class="clock"><span id="live-dot" class="dot"></span><span id="clock-time">connecting…</span>
-      <span id="clock-speed" class="muted"></span></div>
+      <span id="clock-speed" class="muted"></span>
+      <span id="estate-controls" class="estate-controls" hidden>
+        <button id="pause" type="button" title="Pause / resume the living estate">⏸</button>
+        <select id="speed" title="How fast estate time runs">
+          <option value="1">1× real time</option>
+          <option value="60">60× (an hour a minute)</option>
+          <option value="600">600×</option>
+          <option value="3600">3,600× (an hour a second)</option>
+          <option value="21600">21,600× (a day in 4 s)</option>
+          <option value="86400">86,400× (a day a second)</option>
+        </select>
+        <span id="behind" class="muted"></span>
+        <button id="open-nature" type="button" title="Play nature: weather, climate, pests (the simulator)">🌦 Nature</button>
+        <button id="open-manage" type="button" title="Run the estate: advisor, policies, fertilizer, orders">🧑‍🌾 Manage</button>
+      </span></div>
   </header>
   <main>
     <nav id="nav" aria-label="Estate navigator">
@@ -43,6 +57,10 @@
           <option value="truth">Health · truth (simulator)</option>
           <option value="known">Health · known to estate</option>
         </select></label>
+        <label title="Movement of people, cattle and vehicles: the simulator's truth, or only what the trackers report">Movement <select id="movement">
+          <option value="truth">truth (simulator)</option>
+          <option value="known">tracked (badges, GPS)</option>
+        </select></label>
         <label title="Hide shade trees and palms to see the coffee beneath"><input id="canopy" type="checkbox" checked> Trees</label>
         <button id="reset" type="button">Whole estate</button>
         <button id="toggle-nav" type="button" class="mobile-only">Navigator</button>
@@ -50,8 +68,86 @@
       <div id="legend" class="legend"></div>
       <div id="hint" class="hint">Drag to orbit · right-drag to pan · scroll to zoom · click anything</div>
       <div id="loading" class="loading">Building the estate…</div>
+      <div id="manage" class="drawer" hidden>
+        <div class="drawer-head"><b>🧑‍🌾 Manage</b> <span class="tag">twin side: what a real manager can do</span>
+          <button class="close" data-close="manage" type="button">✕</button></div>
+        <div class="tabs">
+          <button data-tab="advisor" class="on" type="button">Advisor</button>
+          <button data-tab="policies" type="button">Policies</button>
+          <button data-tab="fertilizer" type="button">Fertilizer</button>
+          <button data-tab="orders" type="button">Orders</button>
+          <button data-tab="mlog" type="button">Log</button>
+        </div>
+        <section id="tab-advisor" class="tab">
+          <p class="note">Recommendations from what the estate <i>knows</i> — scouting, sensors, soil tests, records — never the simulator's truth.</p>
+          <div id="advice"></div>
+        </section>
+        <section id="tab-policies" class="tab" hidden><div id="policy-form"></div></section>
+        <section id="tab-fertilizer" class="tab" hidden>
+          <p class="note">The manager spreads these on every coffee block on the date (kg per hectare of cultivated land). Compost after harvest comes from the estate's own pits.</p>
+          <table id="fert-table" class="grid"></table>
+          <div class="row"><button id="fert-add" type="button">+ Add an entry</button><button id="fert-reset" type="button">Back to the default</button><button id="fert-save" class="primary" type="button">Save calendar</button></div>
+          <div id="fert-products" class="note"></div>
+        </section>
+        <section id="tab-orders" class="tab" hidden>
+          <div class="row"><select id="o-action">
+            <option value="irrigate">Irrigate a block</option><option value="spray">Spray a block</option>
+            <option value="fertilize">Fertilize a block</option><option value="pick">Send a picking crew</option>
+            <option value="hive">Hive work</option><option value="service">Service / repair a machine</option>
+            <option value="replant">Replant the gaps in a block</option><option value="soil_test">Soil test</option></select></div>
+          <div id="o-fields" class="row"></div>
+          <div class="row">On <input id="o-date" type="date"> <button id="o-send" class="primary" type="button">Send order</button></div>
+          <p class="note">Irrigation and picking crews are planned at dawn: an order for today runs tomorrow. Other orders run within the next estate hour.</p>
+        </section>
+        <section id="tab-mlog" class="tab" hidden><div id="manage-log" class="ctl-log"></div></section>
+      </div>
+      <div id="nature" class="drawer" hidden>
+        <div class="drawer-head"><b>🌦 Nature</b> <span class="tag">simulator side: you play the weather and the pests</span>
+          <button class="close" data-close="nature" type="button">✕</button></div>
+        <p class="note">Changes take effect from the next hour the estate simulates (about two estate hours from now — it runs ahead for its sensors).</p>
+
+        <h4>Weather sliders <span class="muted">(until you reset them)</span></h4>
+        <div class="sliders">
+          <label>Temperature <input id="s-temp" type="range" min="-5" max="8" step="0.5" value="0"><output></output> °C</label>
+          <label>Rain <input id="s-rain" type="range" min="0" max="300" step="10" value="100"><output></output> %</label>
+          <label>Cloud <input id="s-cloud" type="range" min="0" max="100" step="5" value="0"><output></output> %</label>
+          <label>Wind <input id="s-wind" type="range" min="0" max="400" step="10" value="100"><output></output> %</label>
+          <label>Humidity <input id="s-hum" type="range" min="-30" max="30" step="1" value="0"><output></output> %</label>
+        </div>
+        <div class="row"><button id="sliders-apply" type="button">Apply</button><button id="sliders-reset" type="button">Back to natural</button></div>
+
+        <h4>Scenarios</h4>
+        <div class="row"><select id="scenario"></select> for <input id="scenario-days" type="number" min="1" max="120" value="7"> days
+          <button id="scenario-go" type="button">Start</button></div>
+        <p id="scenario-about" class="note"></p>
+
+        <h4>Climate shift <span class="muted">(standing, until cancelled)</span></h4>
+        <div class="row">Temperature <input id="c-temp" type="number" step="0.5" value="2"> °C · rain <input id="c-rain" type="number" step="5" value="85"> %
+          <button id="climate-go" type="button">Apply</button></div>
+
+        <h4>Weather calendar</h4>
+        <div class="row"><input id="w-date" type="date"> <select id="w-what">
+          <option value="rain">Rain (mm)</option><option value="dry">Dry spell (days)</option>
+          <option value="heat_wave">Heat wave (days)</option><option value="storm">Storm (days)</option>
+          <option value="cloudburst">Cloudburst</option></select>
+          <input id="w-amount" type="number" value="40" title="mm of rain, or days"> <button id="w-add" type="button">Add</button></div>
+
+        <h4>Pests & diseases</h4>
+        <div class="row"><select id="pest">
+          <option value="rust">Coffee leaf rust</option><option value="borer">Coffee berry borer</option>
+          <option value="stem_borer">White stem borer (Arabica)</option><option value="quick_wilt">Pepper quick wilt</option>
+          <option value="koleroga">Areca koleroga (fruit rot)</option><option value="drying_mould">Mould on the drying yard</option></select>
+          in <select id="pest-block"></select></div>
+        <div class="row">Severity <input id="pest-sev" type="range" min="0.05" max="1" step="0.05" value="0.5"><output></output>
+          · spread over <input id="pest-radius" type="number" min="2" max="80" value="15"> m</div>
+        <div class="row"><button id="pest-pick" type="button">Pick the spot on the map</button> <span id="pest-spot" class="muted">a random bush</span>
+          <button id="pest-go" type="button">Introduce</button></div>
+
+        <h4>Your changes</h4>
+        <div id="nature-log" class="ctl-log"></div>
+      </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=health-1"></script>
+  <script type="module" src="/static/app.js?v=extras-1"></script>
 </body>
 </html>

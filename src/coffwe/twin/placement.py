@@ -16,6 +16,7 @@ the blocks. Everything is deterministic: same code, same estate.
 """
 
 import math
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -154,7 +155,9 @@ def _along_edge(poly, n, inset, rng):
 
 def place_block(block_code: str) -> list[Entity]:
     """Every plant of a pilot block: coffee, areca, shade trees, pepper vines."""
-    rng = np.random.default_rng(SEED + hash(block_code) % 1000)
+    # crc32, not hash(): Python randomises string hashes per process, and the simulator
+    # and the twin must lay out exactly the same estate.
+    rng = np.random.default_rng(SEED + zlib.crc32(block_code.encode()) % 1000)
     block = next(b for b in BLOCKS if b.code == block_code)
     counts = block_species_counts(block)
     polys = _poly_for(block_code)

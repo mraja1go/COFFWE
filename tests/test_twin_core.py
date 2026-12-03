@@ -299,3 +299,27 @@ def test_every_building_stands_on_level_ground():
         assert z.max() - z.min() < 0.01, code
         nat = W.natural_elevation(xs.ravel(), ys.ravel())
         assert nat.max() - nat.min() > 1.0, code  # it really was a slope (coop: 1.4 m)
+
+
+def test_placement_is_identical_in_every_process():
+    """The simulator and the twin run in different processes: they must place every plant
+    identically (Python randomises str hashes per process, so nothing may depend on them)."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from coffwe.twin.placement import place_block;"
+        "e=place_block('B3');print(e[100].code, round(e[100].x,4), round(e[100].y,4), len(e))"
+    )
+    outs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in (1, 2)
+    }
+    assert len(outs) == 1

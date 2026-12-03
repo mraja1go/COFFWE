@@ -57,7 +57,7 @@ def plants_truth(c: psycopg.Connection, day: date) -> dict[str, tuple[str, float
 def known_status(seen: str, rust_class: int | None, bored: int | None) -> tuple[str, float]:
     if seen == "dead":
         return "dead", 0.0
-    if seen in ("quick wilt", "fruit rot"):
+    if seen in ("quick wilt", "fruit rot", "stem borer"):
         return seen, 0.5
     if rust_class == 3:
         return "severe rust", 0.45

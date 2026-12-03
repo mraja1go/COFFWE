@@ -218,6 +218,7 @@ class PestModel:
             RUST_TRANSMISSION * e * RUST_SUSCEPTIBILITY[p.variety]
             * (p.sporulating + RUST_BACKGROUND_SPORES) * healthy
             * (1 - BORDEAUX_EFFICACY * p.protection)
+            * (getattr(self, "k_factor", None) or {}).get(p.code, 1.0)  # potash-starved leaves
         )  # fmt: skip
         if new > 0:
             p.latent.append((day + timedelta(days=latent_days(tmean)), new))
