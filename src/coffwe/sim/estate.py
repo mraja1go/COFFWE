@@ -36,9 +36,11 @@ from coffwe.estate_data import BLOCKS
 from coffwe.sim import soil as soil_mod
 from coffwe.sim.coffee import CoffeeModel
 from coffwe.sim.controls import DAY_ORDERS, ControlBook
+from coffwe.sim.croprecords import CropRecords
 from coffwe.sim.entities import agent_worker_row, entity_days, worker_days
 from coffwe.sim.harvest import HarvestModel
 from coffwe.sim.hydrology import WaterModel
+from coffwe.sim.inspections import HiveInspections
 from coffwe.sim.livestock import BeeModel, CattleModel
 from coffwe.sim.machines import (
     PICKUP_DAILY_KM,
@@ -151,6 +153,8 @@ class Estate:
         self.plants = PlantLayer(stream(seed, "plants"), EVENTS_START)  # every bush, vine, tree
         self.manager = BaselineManagement(ipm_enabled=ipm)
         self.scouting = stream(seed, "scouting")  # sampling noise in the keeper's pest counts
+        self.crop_records = CropRecords(seed)  # blossom diary, crop counts, ripeness, register
+        self.hive_inspections = HiveInspections(seed)  # the beekeeper's weekly round
         self.machines = MachineModel(stream(seed, "machines"))
         self.organics = OrganicsModel(self.harvest.ledger, ledger_from=EVENTS_START)
         self.workforce = stream(seed, "workforce")  # absences, field-work blocks
@@ -295,6 +299,10 @@ class Estate:
             r = {"date": pd.Timestamp(day), **row}
             self.harvest_rows.append(r)
             today_harvest.append(r)
+        if getattr(self, "crop_records", None) is None:  # (a checkpoint from before M4b)
+            self.crop_records = CropRecords(seed)
+        self.crop_records.on_day(day, coffee, today_harvest, self.agents, self.plants)
+        self.crop_records.weather_day(day, self._day_weather)
         activity = harvest.process_day(day, mast_rain, mast_solar, caps)
 
         # Pests and disease, then the manager's IPM response (before reordering stock).
@@ -348,6 +356,9 @@ class Estate:
                 1 for b in coffee.blossom_log if 0 <= (day - b["opened_on"]).days < BLOOM_DAYS
             ) / len(coffee.units)
             bees.on_day(day, mast_rain, min(blooming, 1.0), float(rain_hours.sum()))
+            if getattr(self, "hive_inspections", None) is None:  # (checkpoints before M4c)
+                self.hive_inspections = HiveInspections(seed)
+            self.hive_inspections.on_day(day, bees)
 
         # The organic loop, routine field work, and machine wear from today's work.
         organics.on_day(day, list(cattle.herd.values()) if cattle else None, activity["pulped_kg"])

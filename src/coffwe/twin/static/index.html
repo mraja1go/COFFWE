@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=extras-1">
+  <link rel="stylesheet" href="/static/style.css?v=twin-2">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -32,6 +32,7 @@
         <span id="behind" class="muted"></span>
         <button id="open-nature" type="button" title="Play nature: weather, climate, pests (the simulator)">🌦 Nature</button>
         <button id="open-manage" type="button" title="Run the estate: advisor, policies, fertilizer, orders">🧑‍🌾 Manage</button>
+        <button id="open-twin" type="button" title="What the twin believes, how it scores against the truth, and what it noticed">🧠 Twin</button>
       </span></div>
   </header>
   <main>
@@ -49,6 +50,7 @@
         <label>Ground <select id="ground">
           <option value="blocks">Blocks</option>
           <option value="soil_moisture">Soil moisture</option>
+          <option value="twin_soil">Soil water · twin estimate</option>
           <option value="leaf_wetness">Leaf wetness</option>
           <option value="air_temperature">Air temperature</option>
         </select></label>
@@ -101,6 +103,23 @@
         </section>
         <section id="tab-mlog" class="tab" hidden><div id="manage-log" class="ctl-log"></div></section>
       </div>
+      <div id="twin" class="drawer" hidden>
+        <div class="drawer-head"><b>🧠 Twin</b> <span class="tag">its own process: reads only the estate's data</span>
+          <button class="close" data-close="twin" type="button">✕</button></div>
+        <div class="tabs">
+          <button data-ttab="score" class="on" type="button">Score</button>
+          <button data-ttab="recon" type="button">Reconciliation</button>
+        </div>
+        <section id="ttab-score" class="ttab">
+          <p class="note">The twin's estimates against the simulator's truth. <b>Error</b>: typical miss. <b>Inside ±2σ</b>: how often the truth lies within the twin's own uncertainty (≈95% is honest; lower is overconfident). Soil water is hourly; crop, cows and hives are as of midnight.</p>
+          <div id="score"></div>
+        </section>
+        <section id="ttab-recon" class="ttab" hidden>
+          <p class="note">What the twin <i>inferred</i> happened (from sensors and records), checked against your orders and the estate's books — and every order checked against the data.</p>
+          <label class="muted"><input id="recon-mismatch" type="checkbox"> only mismatches</label>
+          <div id="recon"></div>
+        </section>
+      </div>
       <div id="nature" class="drawer" hidden>
         <div class="drawer-head"><b>🌦 Nature</b> <span class="tag">simulator side: you play the weather and the pests</span>
           <button class="close" data-close="nature" type="button">✕</button></div>
@@ -148,6 +167,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=extras-1"></script>
+  <script type="module" src="/static/app.js?v=twin-2"></script>
 </body>
 </html>

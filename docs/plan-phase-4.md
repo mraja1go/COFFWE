@@ -33,7 +33,14 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 - *M3d* weather you can see: sun and day/night on the estate clock, clouds, rain, wind in the trees. **Done.**
 - *M3e* the working estate (live only): full agent simulation — workers walking a path network and doing their jobs (pickers decide the harvest basket by basket), cattle, hens, vehicles, elephants at the fence; workers' live day in the navigator; trackers (badges + gateways, vehicle GPS, cow collars → MQTT → `tracker_pings`) as the twin's *known* positions, switchable with truth; live sensor readings per station; wet ground, mist, lightning, sprinklers. **Done.**
 
-**M4 — The twin on the live estate.** Reconciliation of interventions (it notices irrigation, sprays, harvests, breakdowns, your orders) and physics-informed estimation (Kalman filters around the simulator's own models), entity by entity where observed.
+**M4 — The twin on the live estate.** Reconciliation of interventions (it notices irrigation, sprays, harvests, breakdowns, your orders) and physics-informed estimation (Kalman filters around the simulator's own models), entity by entity where observed. (decided 2026-12-03)
+- The twin is **its own service** (`python -m coffwe.twin run`): it reads only Postgres (and what ingestion stored from MQTT), never the simulator, and writes its beliefs to `twin_state` (value ± sd, source).
+- *M4a* the twin service + **soil water per block**: the simulator's bucket model predicts from the *measured* weather; the field stations' soil-moisture sensors correct it (Kalman filter); blocks without a sensor are estimated with a wider ±.
+- *M4b* **ripe crop per block**: the coffee model's ripening predicts; harvest weighings (and scouting) correct.
+- *M4c* **animals and hives**: cow weight and milk yield from the milking records; hive stores and strength from the beekeeper's inspections.
+- *M4d* **reconciliation — infer, then check**: detect interventions from the data (moisture jumps without rain → irrigation; stock movements → spray/fertilizer; weighings → harvest; sensor gaps and maintenance records → breakdowns), match them with your orders and the records, flag "ordered but not done" and "done but not recorded".
+- *M4e* in the app: a **twin view** (estimates with ± in each panel), **truth vs twin scoring** (error, and how often the truth falls inside the ±), and the **reconciliation log**.
+- Added on the way: new estate records the twin needed (your choice: blossom diary, crop count, picking register, ripeness scouting; plus hive inspections and a daily weather register), each with human error and its own random stream. **M4a–M4e built 2026-12-04.**
 
 **M5 — Diagnosis.** Sensor drift and faults, station health, entity health alerts; scored against the fault labels.
 

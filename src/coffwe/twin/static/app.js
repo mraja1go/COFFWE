@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=extras-1";
+import * as models from "./models.js?v=twin-2";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -326,6 +326,7 @@ const BLOCK_GREENS = ["#5f8f3e", "#6b9a45", "#557f37", "#739f4c", "#4f7a34", "#6
 function paintGround() {
   if (!terrain) return;
   const mode = $("ground").value;
+  if (mode === "twin_soil") return paintTwinSoil();
   const t = W.terrain;
   const col = terrain.geometry.attributes.color;
   const blockColour = W.blocks.map((b, i) => {
@@ -912,7 +913,9 @@ function conditions(c) {
 function renderDetail(d) {
   const liveBox = ["worker", "animal", "asset"].includes(d.kind) ? `<div class="live-agent">${liveWorkerHtml(d.key)}</div>` : "";
   const readings = d.kind === "station" ? `<div class="live-readings" data-station="${d.code}">${readingsHtml(d.code)}</div>` : "";
-  return liveBox + readings + renderDetailBody(d);
+  const est = d.key.startsWith("animal:") || d.key.startsWith("hive:") ? twinBox([d.key])
+    : d.kind === "station" && d.code.startsWith("FS-") ? twinBox([`sensor:${d.code}-soil_moisture`]) : "";
+  return liveBox + est + readings + renderDetailBody(d);
 }
 
 // A station's sensors, live: redrawn on every state the twin pushes; changed values flash.
@@ -961,6 +964,7 @@ async function fillAreaInfo(box, area) {
   const a = await (await fetch(`/api/area/${area}`)).json();
   box.innerHTML = `<h4>Block</h4>${table({ name: a.name, area: `${a.acres} ac`, slope: a.slope, shade: `${a.shade_pct}%`, elevation: `${a.elevation_m[0]}–${a.elevation_m[1]} m` })}` +
     (a.conditions ? `<h4>Live conditions</h4>${table(conditions(a.conditions))}` : "") +
+    twinBox([`block:${area}`, `crop:${area}-AR`, `crop:${area}-RB`]) +
     (a.plant_status ? `<h4>Plants · truth</h4>${statusBar(a.plant_status.truth)}<h4>Plants · known to the estate</h4>${statusBar(a.plant_status.known)}` : "") +
     (a.pilot ? "" : "<p class='note'>Simulated at block level for now; individual plants come when the pilot expands.</p>");
 }
@@ -1641,3 +1645,115 @@ async function boot() {
   });
 }
 boot().catch((err) => { $("loading").textContent = `Could not build the estate: ${err}`; console.error(err); });
+
+
+// --- the twin (M4): estimates +- sd, truth-vs-twin score, reconciliation log -------------
+
+const twin = { est: {}, truth: {}, asOf: null };
+async function refreshTwin() {
+  try {
+    const d = await (await fetch("/api/twin")).json();
+    twin.est = d.estimates; twin.asOf = d.as_of;
+    const sc = await (await fetch("/api/twin/score")).json();
+    twin.truth = {};
+    if (sc.available) for (const r of sc.rows) (twin.truth[r.entity] ||= {})[r.attribute] = r.truth;
+    twin.score = sc;
+  } catch (e) { /* the twin process may still be starting */ }
+}
+setInterval(async () => {
+  await refreshTwin();
+  if ($("ground").value === "twin_soil") paintGround();
+  document.querySelectorAll(".twin-box").forEach((box) => { box.innerHTML = twinHtml(box.dataset.entities.split(",")); });
+  if (!$("twin").hidden) renderTwinDrawer();
+}, 15000);
+refreshTwin();
+
+const TWIN_LABEL = {
+  soil_moisture: ["soil water", "m³/m³", 3], available_water: ["available water", "of field capacity", 2],
+  probe_bias: ["probe bias", "m³/m³", 3], ripe_kg: ["ripe", "kg", 0], overripe_kg: ["over-ripe", "kg", 0],
+  hanging_kg: ["ripe + over-ripe hanging", "kg", 0], green_kg: ["green (this season)", "kg", 0],
+  season_left_kg: ["crop still to come", "kg", 0], milk_l_day: ["milk", "L/day", 1],
+  weight_kg: ["weight", "kg", 1], strength_frames: ["strength", "frames", 1], stores_kg: ["stores", "kg", 2],
+};
+function twinHtml(entities) {
+  let h = "";
+  for (const ent of entities) {
+    const e = twin.est[ent];
+    if (!e) continue;
+    const rows = {};
+    for (const [attr, v] of Object.entries(e)) {
+      const [label, unit, dp] = TWIN_LABEL[attr] || [attr, "", 2];
+      const t = (twin.truth[ent] || {})[attr];
+      const fmt = (x) => (unit === "of field capacity" ? `${Math.round(100 * x)}%` : x.toFixed(dp));
+      let cell = `${fmt(v.value)} <span class="muted">± ${fmt(2 * v.sd)}${unit === "of field capacity" ? "" : " " + unit}</span>`;
+      if (t !== undefined) {
+        const inside = Math.abs(v.value - t) <= 2 * v.sd + 1e-9;
+        cell += `<div class="muted small">truth ${fmt(t)} ${inside ? "✓ inside" : "✗ outside"}</div>`;
+      }
+      rows[label] = cell;
+    }
+    const title = ent.startsWith("crop:") ? `Twin estimate · ${ent.slice(5)} crop` : ent.startsWith("sensor:") ? "Twin estimate · probe" : "Twin estimate";
+    h += `<h4>${title} <span class="muted small">(±2σ)</span></h4>${table(rows)}`;
+  }
+  return h;
+}
+function twinBox(entities) {
+  return `<div class="twin-box" data-entities="${entities.join(",")}">${twinHtml(entities)}</div>`;
+}
+
+function paintTwinSoil() {
+  const t = W.terrain, col = terrain.geometry.attributes.color;
+  const blockColour = W.blocks.map((b) => {
+    const e = twin.est[`block:${b.code.replace(/[ab]$/, "")}`];
+    if (e && e.soil_moisture) return ramp("soil_moisture", e.soil_moisture.value);
+    return new THREE.Color(b.code === "CORE" ? "#a99c7c" : "#8f8f8f");
+  });
+  const outside = new THREE.Color("#2f4f2a"), ground = new THREE.Color("#a48a62"), res = new THREE.Color("#2a6f97"), c = new THREE.Color();
+  for (let k = 0; k < t.cls.length; k++) {
+    const cl = t.cls[k];
+    if (cl >= 0) c.copy(blockColour[cl]);
+    else if (cl === W.classes.estate_ground) c.copy(ground);
+    else if (cl === W.classes.reservoir) c.copy(res);
+    else c.copy(outside);
+    const n = 0.9 + 0.2 * hash(k);
+    col.setXYZ(k, c.r * n, c.g * n, c.b * n);
+  }
+  col.needsUpdate = true;
+  legend("soil_moisture");
+}
+
+function renderTwinDrawer() {
+  const sc = twin.score;
+  if (sc && sc.available) {
+    const rows = Object.entries(sc.summary).map(([cat, v]) => {
+      const cov = v.coverage_2sd, cls = cov >= 0.85 ? "ok" : cov >= 0.6 ? "stale" : "nodata";
+      return `<tr><td>${cat}</td><td class="v">${v.rmse < 10 ? v.rmse.toFixed(3) : v.rmse.toFixed(0)}</td><td class="v muted">${v.mean_truth < 10 ? v.mean_truth.toFixed(2) : v.mean_truth.toFixed(0)}</td><td class="v"><span class="badge ${cls}">${Math.round(100 * cov)}%</span></td><td class="v muted">${v.n}</td></tr>`;
+    });
+    $("score").innerHTML = rows.length
+      ? `<table class="score"><tr><th>What</th><th>Error</th><th>Typical size</th><th>Inside ±2σ</th><th>n</th></tr>${rows.join("")}</table><p class="note">As of ${new Date(sc.as_of).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST. Click a block, cow or hive to see its estimate beside the truth.</p>`
+      : "<p class='note'>The twin hasn't written any estimates yet (it starts a minute or two after the estate).</p>";
+  } else $("score").innerHTML = "<p class='note'>Scoring needs the live estate.</p>";
+}
+async function renderRecon() {
+  const d = await (await fetch("/api/twin/events?limit=200")).json();
+  const only = $("recon-mismatch").checked;
+  const CLS = { matched: "ok", open: "stale", unverifiable: "stale", unrecorded: "nodata", unexplained: "nodata", "not done": "nodata" };
+  const items = d.events.filter((e) => !only || !["matched", "open"].includes(e.status));
+  $("recon").innerHTML = items.length ? items.map((e) => {
+    const when = new Date(e.time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    const amt = e.amount != null ? ` ${e.amount > 0 ? "+" : ""}${Number(e.amount).toFixed(1)} ${e.unit || ""}` : "";
+    const what = e.kind === "order check" ? `Order: ${(e.detail.action || "").replaceAll("_", " ")}` : e.kind;
+    return `<div class="ctl"><span class="badge ${CLS[e.status] || "stale"}">${e.status}</span> <b>${e.entity.replace(/^\w+:/, "")}</b> · ${what}${amt}<div class="muted small">${when} · ${e.detail.note || e.detail.source || ""}${e.detail.days ? ` · ${e.detail.days} days` : ""}</div></div>`;
+  }).join("") : "<p class='note'>Nothing yet.</p>";
+}
+function showTwinTab(name) {
+  document.querySelectorAll("#twin .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.ttab === name));
+  document.querySelectorAll("#twin .ttab").forEach((s) => { s.hidden = s.id !== `ttab-${name}`; });
+  if (name === "recon") renderRecon(); else renderTwinDrawer();
+}
+document.querySelectorAll("#twin .tabs button").forEach((b) => b.addEventListener("click", () => showTwinTab(b.dataset.ttab)));
+$("recon-mismatch").addEventListener("change", renderRecon);
+$("open-twin").addEventListener("click", async () => {
+  $("twin").hidden = !$("twin").hidden;
+  if (!$("twin").hidden) { await refreshTwin(); showTwinTab([...document.querySelectorAll("#twin .tabs button")].find((b) => b.classList.contains("on")).dataset.ttab); }
+});

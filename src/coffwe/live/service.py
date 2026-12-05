@@ -322,6 +322,35 @@ class LiveEstate:
                     ),
                 )
 
+    def truth_snapshot(self) -> dict[str, dict]:
+        """The simulator's truth for what the twin estimates (to score it -- never fed to
+        the twin). Soil water now; crop, cows and hives as of the start of today."""
+        with self.lock:
+            e = self.s.estate
+            out: dict[str, dict] = {}
+            theta = e.soil.soil / e.soil.depth_mm
+            for b, v in zip(e.soil.blocks, theta, strict=True):
+                out[f"block:{b.code}"] = {"soil_moisture": float(v)}
+            for u in e.coffee.units:
+                out[f"crop:{u.code}"] = {
+                    "hanging_kg": float(u.pool.sum()),
+                    "ripe_kg": u.ripe_kg,
+                    "overripe_kg": u.overripe_kg,
+                }
+            if e.bees is not None:
+                for c in e.bees.living():
+                    out[f"hive:{c.hive_code}"] = {
+                        "stores_kg": c.stores_kg,
+                        "strength_frames": c.strength,
+                    }
+            if e.cattle is not None:
+                for a in e.cattle.herd.values():
+                    rec = {"weight_kg": a.weight_kg}
+                    if a.lactating:
+                        rec["milk_l_day"] = a.wood_yield(e.day)
+                    out[f"animal:{a.code}"] = rec
+            return out
+
     def set_clock(self, speed: float | None = None, running: bool | None = None) -> dict:
         with self.lock:
             self.s.clock.set(speed=speed, running=running)

@@ -11,7 +11,8 @@ finished day and when you stop it, and continues from there next time.
 
 The sensors need the Mosquitto broker and the ingestion service (Phase 3). If they
 aren't already running, this starts both for you (and stops them on exit); their
-logs go to data/live/broker.log and data/live/ingest.log.
+logs go to data/live/broker.log and data/live/ingest.log. The twin's estimators run as
+a third child process (python -m coffwe.twin run; log data/live/twin.log).
 """
 
 import argparse
@@ -79,6 +80,21 @@ def start_sensor_services() -> list[subprocess.Popen]:
     return procs
 
 
+def start_twin(procs: list[subprocess.Popen]) -> None:
+    """The twin's estimators: their own process, reading only Postgres."""
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log = (LOGS / "twin.log").open("a")
+    procs.append(
+        subprocess.Popen(
+            [sys.executable, "-m", "coffwe.twin", "run"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    )
+    CHILDREN.write_text(json.dumps([p.pid for p in procs]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m coffwe.live")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -87,6 +103,7 @@ def main() -> None:
     r.add_argument("--fresh", action="store_true", help="discard the checkpoint, bootstrap anew")
     r.add_argument("--catch-up", action="store_true", help="jump the clock to the real date")
     r.add_argument("--no-sensors", action="store_true", help="run without the MQTT sensor feed")
+    r.add_argument("--no-twin", action="store_true", help="don't start the twin's estimators")
     r.add_argument("--host", default="127.0.0.1")
     r.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -109,6 +126,8 @@ def main() -> None:
         stop_children([p.pid for p in procs])  # don't leave them running on a failed start
         raise
     print(f"Estate {info['start']}: estate time {info['sim_time']}, speed {info['speed']:g}x")
+    if not args.no_twin:
+        start_twin(procs)  # after the estate is up (a fresh estate has just reset the tables)
     app = create_app(live.pg_url, live=live)
     print(f"Open http://{args.host}:{args.port}  (Ctrl+C to stop)")
     try:

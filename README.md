@@ -73,6 +73,8 @@ uv run python -m coffwe.live run           # http://127.0.0.1:8000 (resumes; fir
 uv run python -m coffwe.live run --speed 3600   # an estate hour per second (or use the header controls)
 uv run python -m coffwe.live run --fresh   # start the estate over
 # In the twin: PEOPLE in the navigator (each worker's day, live); Movement: truth vs tracked
+# 🧠 Twin: the twin's estimates scored against the truth, and its reconciliation log
+uv run python -m coffwe.twin run           # the twin's estimators alone (coffwe.live run starts them)
 uv run python -m coffwe.sim fingerprint    # has the simulation's behaviour changed?
 ```
 

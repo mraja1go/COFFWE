@@ -399,6 +399,62 @@ def write_soil_tests(session: Session, tests: list[dict], wanted) -> dict[str, i
     return {"soil_tests": len(rows)}
 
 
+CROP_RECORDS = (  # (CropRecords list, model, date column, value columns)
+    ("blossoms", "BlossomRecord", "opened_on", ("shower_mm", "opened_pct")),
+    ("counts", "CropCount", "counted_on", ("bushes", "berries_per_bush", "est_kg_per_bush")),
+    ("ripeness", "RipenessCount", "scouted_on", ("green", "ripe", "overripe")),
+    ("register", "PickingRegister", "picked_on", ("bushes_covered", "picked_kg")),
+    ("weather", "WeatherRegister", "day", ("rain_mm", "tmin_c", "tmax_c", "tmean_c")),
+)
+
+
+def write_crop_records(session: Session, records, wanted) -> dict[str, int]:
+    """The blossom diary, crop counts, ripeness scouting and picking register."""
+    from coffwe.db import models
+
+    if records is None:
+        return {}
+    blocks = _codes(session, Block)
+    counts = {}
+    for attr, model_name, date_col, cols in CROP_RECORDS:
+        model = getattr(models, model_name)
+        rows = [
+            (
+                {date_col: r["day"], "block_id": blocks[r["block_code"]], "variety": r["variety"]}
+                if "block_code" in r
+                else {date_col: r["day"]}
+            )
+            | {c: r[c] for c in cols}
+            for r in getattr(records, attr)
+            if wanted(r["day"])
+        ]
+        if rows:
+            session.execute(insert(model), rows)
+        counts[model.__tablename__] = len(rows)
+    return counts
+
+
+def write_hive_inspections(session: Session, inspections, wanted) -> dict[str, int]:
+    from coffwe.db.models import Hive, HiveInspection
+
+    if inspections is None:
+        return {}
+    hives = dict(session.execute(select(Hive.code, Hive.id)).all())
+    rows = [
+        {
+            "inspected_on": r["day"],
+            "hive_id": hives[r["hive_code"]],
+            "frames": r["frames"],
+            "stores_kg": r["stores_kg"],
+        }
+        for r in inspections.records
+        if wanted(r["day"]) and r["hive_code"] in hives
+    ]
+    if rows:
+        session.execute(insert(HiveInspection), rows)
+    return {"hive_inspections": len(rows)}
+
+
 # --- the live estate: one finished day at a time -----------------------------------------
 
 
@@ -443,6 +499,12 @@ class LiveWriter:
         counts |= write_machines_day(session, estate.machines, day)
         if getattr(estate, "nutrients", None) is not None:
             counts |= write_soil_tests(session, estate.nutrients.tests, lambda d: d == day)
+        counts |= write_crop_records(
+            session, getattr(estate, "crop_records", None), lambda d: d == day
+        )
+        counts |= write_hive_inspections(
+            session, getattr(estate, "hive_inspections", None), lambda d: d == day
+        )
         raw = session.connection().connection.driver_connection
         with raw.cursor() as cur:
             counts |= _copy_entity_states(

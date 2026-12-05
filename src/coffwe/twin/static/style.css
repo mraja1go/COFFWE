@@ -221,3 +221,10 @@ table.grid input[type=number] { width: 58px; }
 .flash { animation: flash 1.6s ease-out; border-radius: 4px; padding: 0 3px; }
 @keyframes flash { from { background: #ffd23f; color: #000; } to { background: transparent; } }
 .small { font-size: 11px; }
+
+table.score { width: 100%; border-collapse: collapse; }
+table.score th { text-align: left; font-weight: 600; font-size: 12px; color: #555; border-bottom: 1px solid #ddd; padding: 4px 2px; }
+table.score td { padding: 4px 2px; border-bottom: 1px solid #f0f0f0; }
+.badge.nodata { background: #d64545; color: #fff; }
+
+h4 .small, h4 .muted { text-transform: none; letter-spacing: 0; }

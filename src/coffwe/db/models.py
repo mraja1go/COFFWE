@@ -1170,3 +1170,101 @@ class TrackerPing(Base):
     x: Mapped[float | None]
     y: Mapped[float | None]
     battery_v: Mapped[float | None]
+
+
+class TwinEvent(Base):
+    """Something the twin inferred happened (or noticed was missing): a water gain in a
+    block the weather can't explain, a harvest, a spray... and, after reconciliation,
+    whether it matched your orders and the estate's records ('matched', 'unrecorded',
+    'not done', 'open')."""
+
+    __tablename__ = "twin_events"
+    __table_args__ = (Index("ix_twin_events_time", "time"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    time: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # estate time it happened
+    entity: Mapped[str] = mapped_column(String(48))  # "block:B5"
+    kind: Mapped[str] = mapped_column(String(32))  # "water gain"
+    amount: Mapped[float | None]  # mm, kg, ... (see unit)
+    unit: Mapped[str | None] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(16), server_default="open")
+    detail: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+
+
+class BlossomRecord(Base):
+    """Blossom diary: the day flowers opened in a block, and the manager's eyeball
+    estimate of the share of the year's buds that opened."""
+
+    __tablename__ = "blossom_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opened_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    variety: Mapped[str] = mapped_column(String(2))
+    shower_mm: Mapped[float]
+    opened_pct: Mapped[int]
+
+
+class CropCount(Base):
+    """Pre-harvest crop count: berries on sample bushes, and the kg per bush they imply."""
+
+    __tablename__ = "crop_counts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    counted_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    variety: Mapped[str] = mapped_column(String(2))
+    bushes: Mapped[int]
+    berries_per_bush: Mapped[float]
+    est_kg_per_bush: Mapped[float]
+
+
+class RipenessCount(Base):
+    """Weekly ripeness scouting: berries sorted green / ripe / over-ripe."""
+
+    __tablename__ = "ripeness_counts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scouted_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    variety: Mapped[str] = mapped_column(String(2))
+    green: Mapped[int]
+    ripe: Mapped[int]
+    overripe: Mapped[int]
+
+
+class PickingRegister(Base):
+    """The supervisor's picking register: bushes covered and kg weighed, per block a day."""
+
+    __tablename__ = "picking_register"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    picked_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    variety: Mapped[str] = mapped_column(String(2))
+    bushes_covered: Mapped[int]
+    picked_kg: Mapped[float]
+
+
+class HiveInspection(Base):
+    """The beekeeper's inspection: frames of bees counted, stores judged by hefting."""
+
+    __tablename__ = "hive_inspections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inspected_on: Mapped[date] = mapped_column(index=True)
+    hive_id: Mapped[int] = mapped_column(ForeignKey("hives.id"), index=True)
+    frames: Mapped[float]
+    stores_kg: Mapped[float]
+
+
+class WeatherRegister(Base):
+    """The estate's daily weather register: rain and min/max temperature at the mast."""
+
+    __tablename__ = "weather_register"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    rain_mm: Mapped[float]
+    tmin_c: Mapped[float]
+    tmax_c: Mapped[float]
+    tmean_c: Mapped[float]

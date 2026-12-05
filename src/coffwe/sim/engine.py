@@ -121,6 +121,12 @@ def write_truth(estate: Estate, store: TruthStore, end: date) -> None:
         ("nutrient_weekly", estate.nutrient_rows, "day"),
         ("soil_tests", estate.nutrients.tests, "day"),
         ("fertilizer_log", estate.nutrients.log, "day"),
+        ("blossom_diary", estate.crop_records.blossoms, "day"),
+        ("crop_counts", estate.crop_records.counts, "day"),
+        ("ripeness_scouting", estate.crop_records.ripeness, "day"),
+        ("picking_register", estate.crop_records.register, "day"),
+        ("hive_inspections", estate.hive_inspections.records, "day"),
+        ("weather_register", estate.crop_records.weather, "day"),
         *livestock_logs,
     ):
         if log:
@@ -147,8 +153,10 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
     from coffwe.seed import seed as reseed
     from coffwe.seed import set_estate_clock
     from coffwe.sim.db import (
+        write_crop_records,
         write_entity_states,
         write_events,
+        write_hive_inspections,
         write_livestock,
         write_machines,
         write_soil_tests,
@@ -169,6 +177,9 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
             session, estate.plants, worker_rows, entity_rows, EVENTS_START
         )
         counts |= write_soil_tests(session, estate.nutrients.tests, lambda d: d >= EVENTS_START)
+        # (the diary and counts go back to the spin-up: this season's blossom and crop count)
+        counts |= write_crop_records(session, estate.crop_records, lambda d: True)
+        counts |= write_hive_inspections(session, estate.hive_inspections, lambda d: True)
         set_estate_clock(session, datetime.combine(end, time(0, 0), tzinfo=IST_ZONE))
         session.commit()
     return counts

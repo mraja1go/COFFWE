@@ -2,6 +2,7 @@
 
 uv run python -m coffwe.twin build-world             # place every entity, store in Postgres
 uv run python -m coffwe.twin serve [--port 8000]   # API + 3D web app, http://127.0.0.1:8000
+uv run python -m coffwe.twin run                   # the twin's estimators (own process)
 """
 
 import argparse
@@ -14,6 +15,7 @@ def main() -> None:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     sub.add_parser("build-world", help="place every pilot entity and store the layout")
+    sub.add_parser("run", help="the twin's estimators: read Postgres, write twin_state")
     args = parser.parse_args()
     if args.command == "build-world":
         import os
@@ -29,6 +31,16 @@ def main() -> None:
         with psycopg.connect(url) as c:
             day = c.execute("SELECT estate_today()").fetchone()[0]
         print(f"placed {build_world(url, day):,} entities (workers as on {day})")
+    elif args.command == "run":
+        import os
+
+        from dotenv import load_dotenv
+
+        from coffwe.feed.ingest import psycopg_url
+        from coffwe.twin.runner import TwinRunner
+
+        load_dotenv()
+        TwinRunner(psycopg_url(os.environ["DATABASE_URL"])).run()
     elif args.command == "serve":
         import uvicorn
 

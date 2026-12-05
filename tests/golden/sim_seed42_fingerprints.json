@@ -15,6 +15,10 @@
   "rows": 116400,
   "sha256": "21957e9b28315ec3b24322cc8af6547dcb599829798347530f7645f3126161aa"
  },
+ "blossom_diary": {
+  "rows": 58,
+  "sha256": "ebd6e456b35ac69572106b916999e7de6b193d38a6b6b35894e41ca25787f87b"
+ },
  "cattle_breeding_events": {
   "rows": 23,
   "sha256": "f4161d1ed066558f276a36d76fed08f0c0c8aec5deeee0d990743312fd71e4cf"
@@ -30,6 +34,10 @@
  "coffee_daily": {
   "rows": 7275,
   "sha256": "94c5d6466f86bcbd13161d0e52060697be33d40bbfa1734dcc279e6a358d7e4a"
+ },
+ "crop_counts": {
+  "rows": 15,
+  "sha256": "e41b0a923230fb070c346e66297525407e43333893f17b544d242778783fa080"
  },
  "elephant_visits": {
   "rows": 22,
@@ -63,6 +71,10 @@
   "rows": 3616,
   "sha256": "6a703139c56febde3f4ce3c036f4fa8131a26901a30b1bcab79da12cdb441e3d"
  },
+ "hive_inspections": {
+  "rows": 507,
+  "sha256": "671ffb425e61848f1462427c6b54d333c2067a98e6ed80b96bda0a90f2e02965"
+ },
  "honey_harvests": {
   "rows": 46,
   "sha256": "50b0f2aab2b9dd562c74129b158a8da23919fa04c9b913d24a564c7fb60140d9"
@@ -95,6 +107,10 @@
   "rows": 7275,
   "sha256": "e27ac1adfb112817585fb2c5a767be056275ef15cf4c2fa8007aa56c964d63f2"
  },
+ "picking_register": {
+  "rows": 668,
+  "sha256": "7ae505625787cf44d6ed10192ae6f3ef0f46cc4e12c7d245d41494ee23de4d7c"
+ },
  "plant_events": {
   "rows": 719,
   "sha256": "427877650d2b2b34c58d4d05964c3550af8ab59bcba4fa9d9775436fb55d4b49"
@@ -102,6 +118,10 @@
  "plant_weekly": {
   "rows": 3146500,
   "sha256": "fe85d3400358e12885fe154a844f1b570a04ca0b924f52093938deffc71bfe58"
+ },
+ "ripeness_scouting": {
+  "rows": 355,
+  "sha256": "fc7637cc0923c473171347cd30d699f9cea00433b79202f2888ac02d20469c25"
  },
  "scouting_log": {
   "rows": 42554,
@@ -122,6 +142,10 @@
  "weather_hourly": {
   "rows": 11640,
   "sha256": "0d3860a615d35447a5e5580d29ca39aceb95959a291affae05c900b66dde4b63"
+ },
+ "weather_register": {
+  "rows": 485,
+  "sha256": "71cb052a9a017b9fdf3d17df4dbf19dfe30ff0f7e07354ada274d4ea2b75657a"
  },
  "wildlife_hourly": {
   "rows": 46560,

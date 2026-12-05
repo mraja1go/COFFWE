@@ -212,6 +212,37 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         need_live()
         return live.fertilizer()
 
+    @app.get("/api/twin")
+    async def twin_estimates():
+        """The twin's latest belief about every estimated entity: value +- sd (M4)."""
+        from coffwe.twin.views import latest_estimates
+
+        now = await asyncio.to_thread(service.estate_now)
+        return {
+            "as_of": now.isoformat(),
+            "estimates": await asyncio.to_thread(latest_estimates, db_url, now),
+        }
+
+    @app.get("/api/twin/events")
+    async def twin_events(limit: int = 100):
+        """The reconciliation log: what the twin inferred happened, and how it checked out."""
+        from coffwe.twin.views import events
+
+        now = await asyncio.to_thread(service.estate_now)
+        return {"events": await asyncio.to_thread(events, db_url, now, min(limit, 500))}
+
+    @app.get("/api/twin/score")
+    async def twin_score():
+        """Truth vs twin: the live simulator grades the twin's latest estimates."""
+        from coffwe.twin.views import latest_estimates, score
+
+        if live is None:
+            return {"available": False}
+        now = await asyncio.to_thread(service.estate_now)
+        est = await asyncio.to_thread(latest_estimates, db_url, now)
+        truth = await asyncio.to_thread(live.truth_snapshot)
+        return {"available": True, "as_of": now.isoformat()} | score(est, truth)
+
     @app.get("/api/advisor")
     async def advisor():
         """Recommended actions from what the estate knows, as of today (twin side)."""

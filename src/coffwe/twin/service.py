@@ -95,11 +95,13 @@ class TwinService:
     def start(self) -> dict:
         fp = model_fingerprint()
         with psycopg.connect(self.db_url) as c:
-            prev = c.execute("SELECT model_fingerprint FROM twin_runs ORDER BY id DESC LIMIT 1")
-            prev = prev.fetchone()
+            prev = c.execute(  # (its own runs: the estimators keep their own, M4)
+                "SELECT model_fingerprint FROM twin_runs WHERE notes IS DISTINCT FROM"
+                " 'twin estimators started' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
             resync = prev is not None and prev[0] != fp
             if resync:  # the physics changed: beliefs formed by the old models are invalid
-                c.execute("TRUNCATE twin_state")
+                c.execute("DELETE FROM twin_state WHERE source = 'observed'")
             self.run_id = c.execute(
                 "INSERT INTO twin_runs (started_at, model_fingerprint, resynced, notes)"
                 " VALUES (%s, %s, %s, %s) RETURNING id",
