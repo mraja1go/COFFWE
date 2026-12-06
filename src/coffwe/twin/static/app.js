@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=twin-2";
+import * as models from "./models.js?v=twin-3";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -1311,7 +1311,9 @@ async function loadPolicies() {
       await post("/api/estate/controls", { kind: "policy", params, note: g.group });
       loadPolicies();
     }));
-    sec.append(el("div", { className: "row" })).append(save);
+    const buttons = el("div", { className: "row" });
+    buttons.append(save);
+    sec.append(buttons);
     box.append(sec);
   }
 }
