@@ -1,6 +1,6 @@
 """Phase 4 M4b: the estate's crop records, and the twin's ripe-crop estimate from them."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import psycopg
@@ -40,11 +40,34 @@ def test_the_estate_keeps_crop_records(db_run):
 def test_each_record_tells_the_twin_more(season):
     physics = crop(season, "2026-01-01", "2027-03-01", "2026-11-01", use=())
     counted = crop(season, "2026-01-01", "2027-03-01", "2026-11-01", use=("counts",))
-    full = crop(season, "2026-01-01", "2027-03-01", "2026-11-01")
+    full = crop(season, "2026-01-01", "2027-03-01", "2026-11-01")  # + ripeness scouting
     assert counted["rmse_kg"] < physics["rmse_kg"]
     assert full["rmse_kg"] < counted["rmse_kg"] / 2
-    assert full["rmse_kg"] < 0.6 * full["mean_truth_kg"]
+    assert full["rmse_kg"] < 0.7 * full["mean_truth_kg"]
     assert full["coverage_2sd"] >= 0.8
+
+
+def test_kg_per_bush_picked_is_not_read_as_the_crop_hanging():
+    """Pickers work in rotation: a bush they pick carries all that ripened since its last
+    round, many times the average bush. Only the kg removed may count, not kg per bush."""
+    from coffwe.twin.crop import CropFilter
+
+    few, many = CropFilter(), CropFilter()
+    day = date(2026, 3, 10)
+    for f in (few, many):
+        f.run_day(day, {}, {"blossoms": [("B4-RB", 80)]})
+    for k in range(320):  # through December's picking
+        d = day + timedelta(days=k + 1)
+        for f, bushes in ((few, 50), (many, 5000)):
+            reg = [("B4-RB", bushes, 30.0)] if d.month in (12, 1) and d.weekday() < 5 else []
+            f.run_day(d, {}, {"register": reg})
+    a, b = few.estimate(d)["B4-RB"], many.estimate(d)["B4-RB"]
+    assert a["hanging_kg"] == b["hanging_kg"]  # bushes covered changed nothing...
+    picked = CropFilter()
+    picked.run_day(day, {}, {"blossoms": [("B4-RB", 80)]})
+    for k in range(320):
+        picked.run_day(day + timedelta(days=k + 1), {}, {})
+    assert picked.estimate(d)["B4-RB"]["hanging_kg"][0] > a["hanging_kg"][0]  # ...kg picked did
 
 
 def test_the_twin_service_estimates_the_crop_from_postgres(db_run, tmp_path):

@@ -92,58 +92,77 @@ def soil_water(run_dir: Path, start: str, end: str, seed: int = 42, spinup_days:
     }
 
 
-def crop(
-    run_dir: Path, start: str, end: str, score_from: str, use=("counts", "ripeness", "register")
-) -> dict:
-    """The crop filter over a finished run, fed the estate's crop records; scored on the
-    cherry hanging (ripe + over-ripe) per block and variety from `score_from`."""
+def crop(run_dir: Path, start: str, end: str, score_from: str, use=("counts", "ripeness")) -> dict:
+    """The crop filter over a finished run (data/sim/<run>), scored against its truth."""
     from coffwe.sim.truth import TruthStore
-    from coffwe.twin.crop import CropFilter, block_from_mast
 
     store = TruthStore(run_dir)
+    names = (
+        "weather_register",
+        "blossom_diary",
+        "picking_register",
+        "crop_counts",
+        "ripeness_scouting",
+        "coffee_daily",
+    )
+    return crop_from({n: store.read(n).reset_index() for n in names}, start, end, score_from, use)
+
+
+def crop_of_estate(
+    estate, start: str, end: str, score_from: str, use=("counts", "ripeness")
+) -> dict:
+    """The same, straight from an Estate in memory (e.g. one the agents picked)."""
+    r = estate.crop_records
+    frames = {
+        "weather_register": pd.DataFrame(r.weather),
+        "blossom_diary": pd.DataFrame(r.blossoms),
+        "picking_register": pd.DataFrame(r.register),
+        "crop_counts": pd.DataFrame(r.counts),
+        "ripeness_scouting": pd.DataFrame(r.ripeness),
+        "coffee_daily": pd.DataFrame(estate.coffee_rows),
+    }
+    for f in frames.values():
+        f.insert(0, "day", pd.to_datetime(f.pop("day" if "day" in f else "date")))
+    return crop_from(frames, start, end, score_from, use)
+
+
+def crop_from(frames: dict, start: str, end: str, score_from: str, use) -> dict:
+    """The crop filter fed the estate's crop records (frames whose first column is the
+    day); scored on the cherry hanging (ripe + over-ripe) per block and variety."""
+    from coffwe.twin.crop import CropFilter, block_from_mast
+
     # block temperatures as the live twin gets them: the weather register's mast reading,
     # moved to each block (lapse rate, shade cooling on the radiation normals)
-    reg = store.read("weather_register").reset_index()
-    mast = dict(zip(reg.day.dt.date, reg.tmean_c, strict=True))
-    recs: dict[str, dict] = {}
+    reg = frames["weather_register"]
+    mast = dict(zip(pd.to_datetime(reg.iloc[:, 0]).dt.date, reg.tmean_c, strict=True))
+    recs: dict = {}
 
     def add(name, frame, row):
-        for _, r in frame.reset_index().iterrows():
-            day = r.iloc[0].date()
+        for _, r in frame.iterrows():
+            day = pd.Timestamp(r.iloc[0]).date()
             recs.setdefault(day, {}).setdefault(name, []).append(row(r))
 
     unit = lambda r: f"{r.block_code}-{r.variety}"  # noqa: E731
-    add("blossoms", store.read("blossom_diary"), lambda r: (unit(r), r.opened_pct))
-    add(
-        "register",
-        store.read("picking_register"),
-        lambda r: (unit(r), r.bushes_covered, r.picked_kg),
-    )
+    add("blossoms", frames["blossom_diary"], lambda r: (unit(r), r.opened_pct))
+    add("register", frames["picking_register"], lambda r: (unit(r), r.bushes_covered, r.picked_kg))
     if "counts" in use:
-        add("counts", store.read("crop_counts"), lambda r: (unit(r), r.est_kg_per_bush))
+        add("counts", frames["crop_counts"], lambda r: (unit(r), r.est_kg_per_bush))
     if "ripeness" in use:
         add(
             "ripeness",
-            store.read("ripeness_scouting"),
+            frames["ripeness_scouting"],
             lambda r: (unit(r), r.green, r.ripe, r.overripe),
         )
-    if "register" not in use:  # picks still come off; the kg per bush isn't used
-        for day in recs:
-            if "register" in recs[day]:
-                recs[day]["picks_only"] = recs[day].pop("register")
-    truth = store.read("coffee_daily").reset_index()
+    truth = frames["coffee_daily"].copy()
+    truth["date"] = pd.to_datetime(truth.iloc[:, 0])
     truth["unit"] = truth.block_code + "-" + truth.variety
     truth = truth.set_index(["date", "unit"])
     f = CropFilter()
-    est, sd, tru = [], [], []
+    est, sd, tru, rows = [], [], [], []
     day, last = date.fromisoformat(start), date.fromisoformat(end)
     while day < last:
         t = {b.code: block_from_mast(b.code, mast[day], None, day) for b in BLOCKS if day in mast}
-        r = recs.get(day, {})
-        if "picks_only" in r:  # remove the picks without assimilating kg per bush
-            r = dict(r)
-            r["register"] = [(c, 0, kg) for c, _b, kg in r.pop("picks_only")]
-        f.run_day(day, t, r)
+        f.run_day(day, t, recs.get(day, {}))
         if day >= date.fromisoformat(score_from):
             e = f.estimate(day)
             for code in f.units:
@@ -153,6 +172,17 @@ def crop(
                     tru.append(row.ripe_kg + row.overripe_kg)
                     est.append(e[code]["hanging_kg"][0])
                     sd.append(e[code]["hanging_kg"][1])
+                    rows.append(
+                        (
+                            day,
+                            code,
+                            est[-1],
+                            tru[-1],
+                            e[code]["ripe_kg"][0],
+                            row.ripe_kg,
+                            e[code]["green_kg"][0],
+                        )
+                    )
         day += timedelta(days=1)
     est, sd, tru = map(np.array, (est, sd, tru))
     return {
@@ -160,6 +190,7 @@ def crop(
         "mean_truth_kg": float(tru.mean()),
         "coverage_2sd": float((np.abs(est - tru) <= 2 * sd + 1.0).mean()),
         "bias_kg": float((est - tru).mean()),
+        "rows": rows,
     }
 
 

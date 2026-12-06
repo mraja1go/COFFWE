@@ -252,6 +252,13 @@ M3 committed and pushed 2026-12-03 (`9359709`).
 - *M4e in the app*: 🧠 Twin drawer (Score: error and honest-coverage per category, graded live by the simulator's truth; Reconciliation log, filter to mismatches); twin estimate +-2 sd beside the truth in block, cow, hive and probe panels; ground 'Soil water · twin estimate'. API `/api/twin`, `/api/twin/events`, `/api/twin/score`. The observed-twin service now only clears its own rows.
 - 335 tests pass (new: test_twin_soilwater, test_twin_crop, test_twin_livestock, test_twin_reconcile).
 
+**M4 fixes (2026-12-07), found by explaining the block panel on the live estate:**
+- *Soil water missing from the twin:* `twin_state`'s key lacked `source`, so the observed twin's hourly row and the estimator's row for the same block/hour collided and one was silently dropped. Key now (time, entity, attribute, source) -- migration `741d2138e35e`, which empties the table first because TimescaleDB keeps the old key on existing chunks (the first attempt was an empty migration: always check the schema after migrating).
+- *The twin's hours were 30 min off:* hours were floored in the database's timezone (+08:00 here) instead of IST.
+- *Crop 2-9x too high live:* the picking register's kg per bush measured pickers' **rotation** (a bush picked every ~12 days holds all that ripened since), not the crop hanging; offline tests used strip-picking and missed it. The register is now used only for the kg removed. Agent-picked season: 106 kg error (was 1,007), 98% inside +-2 sd.
+- *The live estate stopped writing its books on 30 Jan:* a requeen order stored the queen's origin as "purchased" (not allowed by the schema) and the new reign didn't close the open one; the error was swallowed. Fixed both, and a failed write now shows in the log, in /api/estate and as a red warning in the header. The twin's daily estimators wait for each day's books (the weather-register row) instead of running on an unwritten day.
+- 337 tests pass.
+
 ## Open decisions already made (don't re-ask)
 
 - Beginner coder, intense pace, wants full/detailed learning — explain the *why*, not just the *what*.

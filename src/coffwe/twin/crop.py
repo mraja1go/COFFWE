@@ -14,15 +14,19 @@ What it doesn't know -- each ensemble member carries its own guess of:
   pool      the ripe and over-ripe cherry hanging now, by age (days since it ripened)
 
 Every day each member ripens its cohorts into its pool, ages the pool (the oldest
-over-ripe cherry falls) and takes off the day's weighed picks. Then the records pull
-the members toward what was seen, each through its own observation:
+over-ripe cherry falls) and takes off the day's weighed picks (the picking register:
+known removals). Then the records pull the members toward what was seen:
 
   crop count         log(kg per bush x bushes)   ~ log(crop still to come)       +-14%
   ripeness scouting  ripe and over-ripe shares    ~ the pool vs the mature green  +-binomial
-  picking register   log(kg per bush x bushes)   ~ log(ripe + over-ripe hanging)  +-50%
 
-(The register's kg per bush is what was hanging on the bushes the crew covered; pickers
-go first to the reddest bushes, so it's noisy -- hence the wide +-.)
+Why the register's kg per bush is NOT used as a measurement (a lesson from the live
+estate): pickers work a block in rotation, each bush every ~12 days, so a bush they pick
+holds everything that ripened on it since its last picking -- 5-10x what the average bush
+carries. Read as "what's hanging", it told the twin the crop was ~9x bigger than it was.
+(It measures how fast the crop ripens between rounds, which needs each bush's last-picked
+date -- the estate doesn't record that.) Offline, with crews stripping whole blocks, it
+had looked fine; the agent-picked season exposed it.
 """
 
 from dataclasses import dataclass, field
@@ -49,7 +53,6 @@ FACTOR_PRIOR = (np.log(0.8), 0.30)  # log-normal: set x fill x vigour x nutritio
 TIMING_PRIOR_SD = 0.03
 SHARE_EYE_SD = 0.15  # the diary's "% blossom" is an eyeball estimate
 COUNT_LOG_SD = 0.14
-REGISTER_LOG_SD = 0.5  # pickers go to the reddest bushes first: kg per bush is a rough guide
 SCOUT_EFFECTIVE_N = 126  # 300 berries on 10 bushes: bushes differ, so worth ~126 independent
 AGES = RIPE_DAYS + OVERRIPE_DAYS
 BLOCK = {b.code: b for b in BLOCKS}
@@ -205,13 +208,6 @@ class UnitCrop:
         p = np.clip(y, 0.02, 0.98)
         self._assimilate(hx, y, p * (1 - p) / SCOUT_EFFECTIVE_N)
 
-    def register(self, bushes: int, picked_kg: float) -> None:
-        if bushes <= 0 or picked_kg <= 0:
-            return
-        hanging = self.pool.sum(axis=1)
-        y = np.array([np.log(picked_kg / bushes * self.plants)])
-        self._assimilate(np.log(np.maximum(hanging, 1.0)), y, np.array([REGISTER_LOG_SD**2]))
-
 
 @dataclass
 class CropFilter:
@@ -235,13 +231,13 @@ class CropFilter:
                   "ripeness": [(unit, g, r, o)], "register": [(unit, bushes, kg)]}"""
         for code, pct in records.get("blossoms", []):
             self.units[code].blossom(day, pct)
-        picked = {code: kg for code, _b, kg in records.get("register", [])}
-        reg = {code: b for code, b, _kg in records.get("register", [])}
+        picked: dict[str, float] = {}
+        for code, _bushes, kg in records.get("register", []):
+            picked[code] = picked.get(code, 0.0) + kg
         for code, u in self.units.items():
             t = tmean.get(u.block)
             u.step(day, normal_tmean(u.block, day) if t is None else t)
-            if code in reg:  # what was hanging where the crew picked, then the picks
-                u.register(reg[code], picked[code])
+            if code in picked:  # the day's weighed picks come off
                 _pick(u, picked[code])
         for code, kg in records.get("counts", []):
             self.units[code].crop_count(day, kg)

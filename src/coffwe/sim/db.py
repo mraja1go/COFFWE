@@ -44,6 +44,19 @@ from coffwe.sim.machines import MachineModel
 IST = ZoneInfo(TIMEZONE)
 MOVEMENT_TIME = time(17, 0)  # the stores clerk writes up the day's ledger at 5 pm
 
+# Older checkpoints called a requeened colony's queen "purchased"; the schema says "requeened".
+QUEEN_ORIGIN = {"purchased": "requeened"}
+
+
+def _close_reign(session: Session, colony_id: int, on: date) -> None:
+    """A colony has one reigning queen: end the open reign (whatever date the books give
+    for its start) on the day the new queen arrives."""
+    session.execute(
+        update(Queen)
+        .where(Queen.colony_id == colony_id, Queen.replaced_on.is_(None), Queen.introduced_on < on)
+        .values(replaced_on=on)
+    )
+
 
 def _codes(session: Session, model) -> dict[str, int]:
     return dict(session.execute(select(model.code, model.id)).all())
@@ -229,9 +242,14 @@ def write_livestock(session: Session, cattle: CattleModel, bees: BeeModel) -> di
                         update(Queen).where(Queen.id == existing).values(replaced_on=until)
                     )
             else:
+                if until is None:  # a new reign: close whichever one is still open
+                    _close_reign(session, colony_id, since)
                 session.execute(
                     insert(Queen).values(
-                        colony_id=colony_id, origin=origin, introduced_on=since, replaced_on=until
+                        colony_id=colony_id,
+                        origin=QUEEN_ORIGIN.get(origin, origin),
+                        introduced_on=since,
+                        replaced_on=until,
                     )
                 )
                 new_queens += 1
@@ -649,9 +667,14 @@ def write_livestock_day(
                 select(Queen.id).where(Queen.colony_id == colony_id, Queen.introduced_on == since)
             )
             if existing is None:
+                if until is None:  # a new reign: close whichever one is still open
+                    _close_reign(session, colony_id, since)
                 session.execute(
                     insert(Queen).values(
-                        colony_id=colony_id, origin=origin, introduced_on=since, replaced_on=until
+                        colony_id=colony_id,
+                        origin=QUEEN_ORIGIN.get(origin, origin),
+                        introduced_on=since,
+                        replaced_on=until,
                     )
                 )
             elif until == day:

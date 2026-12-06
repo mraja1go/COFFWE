@@ -70,8 +70,19 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
             while True:
                 try:
                     await asyncio.to_thread(live.tick)
-                except Exception as exc:  # keep the estate alive; report, retry next tick
-                    print(f"live estate tick failed: {exc!r}")
+                    app.state.live_error = None
+                except Exception as exc:  # keep the estate alive; report loudly, retry
+                    import traceback
+
+                    first = getattr(app.state, "live_error", None) is None
+                    app.state.live_error = {
+                        "error": f"{type(exc).__name__}: {exc}"[:500],
+                        "since": (getattr(app.state, "live_error", None) or {}).get("since")
+                        or str(live.s.estate.day),
+                    }
+                    if first:  # (the full story once; it repeats every tick until fixed)
+                        traceback.print_exc()
+                    print(f"live estate tick failed: {exc!r}"[:300], flush=True)
                 await asyncio.sleep(LIVE_TICK_S)
 
         tasks = [asyncio.create_task(loop())]
@@ -147,7 +158,7 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
     async def estate_status():
         if live is None:
             return {"live": False}
-        return {"live": True, **live.status()}
+        return {"live": True, **live.status(), "error": getattr(app.state, "live_error", None)}
 
     @app.post("/api/estate/clock")
     async def estate_clock(body: dict):

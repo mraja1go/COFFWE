@@ -617,7 +617,7 @@ class Estate:
                 return {"stores_kg": round(col.stores_kg, 2)}
             if what == "requeen":
                 col.old_queens.append((col.queen_origin, col.queen_since, day))
-                col.queen_origin, col.queen_since = "purchased", day
+                col.queen_origin, col.queen_since = "requeened", day  # (the schema's word)
                 return {"new_queen": str(day)}
             raise ValueError(f"unknown hive job {what!r}")
         if action == "fertilize":

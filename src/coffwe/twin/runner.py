@@ -90,7 +90,9 @@ def fingerprint() -> str:
 
 
 def hour_floor(t: datetime) -> datetime:
-    return t.replace(minute=0, second=0, microsecond=0)
+    """The start of the estate hour (IST) t falls in. (Flooring in whatever timezone the
+    database hands back -- +08:00 on this machine -- put the twin's hours 30 min off.)"""
+    return t.astimezone(IST).replace(minute=0, second=0, microsecond=0)
 
 
 class TwinRunner:
@@ -175,6 +177,11 @@ class TwinRunner:
                 done += 1
                 if s.stats["hours"] % CHECKPOINT_EVERY_H == 0:
                     self.save()
+            if s.daily_done is not None:  # days whose books arrived after their hour 23
+                last = (hour_floor(s.next_hour) - timedelta(hours=1)).astimezone(IST)
+                finished = last.date() if last.hour == 23 else last.date() - timedelta(days=1)
+                self._daily_catch_up(c, finished)
+                c.commit()
         return done
 
     def _hour(self, c: psycopg.Connection, t0: datetime, seen: datetime) -> None:
@@ -200,7 +207,7 @@ class TwinRunner:
                 wx[m] = sum(vals) / len(vals)
         s.last_wx = wx
         if t0.astimezone(IST).hour == 23:  # the estate day is over: the daily estimators
-            self._daily(c, t0.astimezone(IST).date())
+            self._daily_catch_up(c, t0.astimezone(IST).date())
         n_events = len(s.soil.events)
         s.soil.predict(wx)
         s.soil.update(probes, t0)
@@ -238,6 +245,18 @@ class TwinRunner:
 
     # --- once a day ------------------------------------------------------------------------
 
+    def _daily_catch_up(self, c: psycopg.Connection, through: date) -> None:
+        """Run the daily estimators for every finished day whose books the estate has
+        written (its weather register row is the sign) -- in order, never skipping one:
+        a day processed before its records arrive can't be redone."""
+        s = self.s
+        day = (s.daily_done + timedelta(days=1)) if s.daily_done else through
+        while day <= through:
+            if not c.execute("SELECT 1 FROM weather_register WHERE day = %s", (day,)).fetchone():
+                return  # not written yet: wait (tick() comes back to it)
+            self._daily(c, day)
+            day += timedelta(days=1)
+
     def _daily(self, c: psycopg.Connection, day: date) -> None:
         s = self.s
         if s.daily_done is not None and day <= s.daily_done:
@@ -257,9 +276,9 @@ class TwinRunner:
             ).fetchone()[0]
             day = max(first or yesterday, yesterday - timedelta(days=REPLAY_DAYS))
             self._crop_days(c, day - timedelta(days=1))  # (the crop's season, up to there)
-            while day <= yesterday:
-                self._daily(c, day)
-                day += timedelta(days=1)
+            s = self.s
+            s.daily_done = day - timedelta(days=1)
+            self._daily_catch_up(c, yesterday)
             c.commit()
 
     # --- the crop: once a day, from the estate's books ---------------------------------

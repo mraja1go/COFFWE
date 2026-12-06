@@ -1021,7 +1021,9 @@ class TwinState(Base):
     attribute: Mapped[str] = mapped_column(String(40), primary_key=True)  # "soil_moisture"
     value: Mapped[float | None]
     sd: Mapped[float | None]
-    source: Mapped[str] = mapped_column(String(20))
+    # (part of the key: the observed twin and the estimators both write e.g.
+    # block:B3 / soil_moisture for the same hour -- one row each)
+    source: Mapped[str] = mapped_column(String(20), primary_key=True)
     age_minutes: Mapped[float | None]  # how old the underlying observation was
 
 

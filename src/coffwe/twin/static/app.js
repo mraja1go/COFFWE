@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=twin-3";
+import * as models from "./models.js?v=twin-4";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -1101,6 +1101,9 @@ async function estateStatus() {
   const sp = String(Math.round(estate.speed));
   if ([...$("speed").options].some((o) => o.value === sp)) $("speed").value = sp;
   $("behind").textContent = estate.behind_hours > 1 ? `simulating… ${Math.round(estate.behind_hours)} h behind` : "";
+  if (estate.error) { // the estate couldn't write its records: say so, don't fail quietly
+    $("behind").innerHTML = `<span class="badge nodata" title="${estate.error.error.replaceAll('"', "'")}">⚠ estate records not being written</span>`;
+  }
 }
 async function setClock(body) {
   const r = await fetch("/api/estate/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

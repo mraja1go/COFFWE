@@ -109,6 +109,27 @@ def test_ticks_write_each_finished_day_like_the_batch_run(live):
                 assert status == statuses[code], code
 
 
+def test_a_requeen_order_reaches_the_books(live):
+    """A requeened colony's new queen must be writable -- a schema mismatch once stalled
+    the live day writer for days (every later record silently stuck)."""
+    e = live.s.estate
+    hive = next(c.hive_code for c in e.bees.living())
+    at = e.now.replace(hour=0, minute=0) + timedelta(days=1)
+    live.add_control("order", {"action": "hive", "do": "requeen", "hive": hive}, start=at)
+    live.s.clock.set(sim=at + timedelta(days=1, hours=1), running=False)
+    while live.s.estate.now < live.s.clock.now():
+        live.tick()
+    assert live.s.written_through >= at.date() + timedelta(days=1)
+    got = q(
+        live,
+        "SELECT q.origin FROM queens q JOIN bee_colonies c ON c.id = q.colony_id"
+        " JOIN hives h ON h.id = c.hive_id WHERE h.code = %s AND q.introduced_on = %s",
+        hive,
+        at.date(),
+    )
+    assert got == ("requeened",)
+
+
 def test_resume_continues_exactly_where_it_stopped(live, db_url):
     live.save()
     before = (live.s.estate.now, live.s.written_through)

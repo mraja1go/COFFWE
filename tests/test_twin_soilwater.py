@@ -102,6 +102,13 @@ def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path
             " sim_time = EXCLUDED.sim_time, wall_at = now(), speed = 1, running = false",
             (t0 + timedelta(hours=6, minutes=30),),
         )
+        # the observed twin writes block:B5 soil_moisture for the same hour *first*: the
+        # estimator's row must still go in (source is part of the key)
+        c.execute(
+            "INSERT INTO twin_state (time, entity, attribute, value, sd, source, age_minutes)"
+            " VALUES (%s, 'block:B5', 'soil_moisture', 0.31, NULL, 'observed', 3)",
+            (t0 + timedelta(hours=6),),
+        )
     r = TwinRunner(url, checkpoint=tmp_path / "twin.pkl")
     info = r.start()
     assert info["fresh"]
@@ -113,6 +120,13 @@ def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path
             " 'soil_moisture' AND source = 'estimated' ORDER BY time DESC LIMIT 1"
         ).fetchone()
     assert got is not None and got[1] > 0
+    with psycopg.connect(url) as c:
+        both = c.execute(
+            "SELECT source FROM twin_state WHERE entity = 'block:B5' AND attribute ="
+            " 'soil_moisture' AND time = %s ORDER BY source",
+            (t0 + timedelta(hours=6),),
+        ).fetchall()
+    assert [s for (s,) in both] == ["estimated", "observed"]
     assert abs(got[0] - 0.30) < 0.06  # pulled toward the probe (bias still unknown)
     r.save()
     again = TwinRunner(url, checkpoint=tmp_path / "twin.pkl")
