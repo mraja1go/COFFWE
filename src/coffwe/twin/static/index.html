@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=twin-4">
+  <link rel="stylesheet" href="/static/style.css?v=m5-3">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -96,7 +96,8 @@
             <option value="irrigate">Irrigate a block</option><option value="spray">Spray a block</option>
             <option value="fertilize">Fertilize a block</option><option value="pick">Send a picking crew</option>
             <option value="hive">Hive work</option><option value="service">Service / repair a machine</option>
-            <option value="replant">Replant the gaps in a block</option><option value="soil_test">Soil test</option></select></div>
+            <option value="replant">Replant the gaps in a block</option><option value="soil_test">Soil test</option>
+            <option value="sensor_service">Sensor service (technician)</option></select></div>
           <div id="o-fields" class="row"></div>
           <div class="row">On <input id="o-date" type="date"> <button id="o-send" class="primary" type="button">Send order</button></div>
           <p class="note">Irrigation and picking crews are planned at dawn: an order for today runs tomorrow. Other orders run within the next estate hour.</p>
@@ -108,11 +109,25 @@
           <button class="close" data-close="twin" type="button">✕</button></div>
         <div class="tabs">
           <button data-ttab="score" class="on" type="button">Score</button>
+          <button data-ttab="alerts" type="button">Alerts</button>
+          <button data-ttab="stores" type="button">Stores</button>
           <button data-ttab="recon" type="button">Reconciliation</button>
         </div>
         <section id="ttab-score" class="ttab">
           <p class="note">The twin's estimates against the simulator's truth. <b>Error</b>: typical miss. <b>Inside ±2σ</b>: how often the truth lies within the twin's own uncertainty (≈95% is honest; lower is overconfident). Soil water is hourly; crop, cows and hives are as of midnight.</p>
           <div id="score"></div>
+          <h4>Diagnosis · sensor &amp; station faults</h4>
+          <p class="note">The twin's sensor and station alerts against the live feed's answer key (every reading's true value and fault).</p>
+          <div id="diag-score"></div>
+        </section>
+        <section id="ttab-alerts" class="ttab" hidden>
+          <p class="note">What needs attention, from the twin's estimates and the estate's records. Sensors with an open fault are <b>quarantined</b>: the twin stops using them. "Do it" sends the suggested order (you decide).</p>
+          <label class="muted"><input id="alerts-resolved" type="checkbox"> show recently resolved</label>
+          <div id="alerts"></div>
+        </section>
+        <section id="ttab-stores" class="ttab" hidden>
+          <p class="note">The stores as the estate's ledger has them: inputs on hand, days of cover at the recent rate of use, and the next requirement from the fertilizer calendar; produce by stage.</p>
+          <div id="stores"></div>
         </section>
         <section id="ttab-recon" class="ttab" hidden>
           <p class="note">What the twin <i>inferred</i> happened (from sensors and records), checked against your orders and the estate's books — and every order checked against the data.</p>
@@ -162,11 +177,21 @@
         <div class="row"><button id="pest-pick" type="button">Pick the spot on the map</button> <span id="pest-spot" class="muted">a random bush</span>
           <button id="pest-go" type="button">Introduce</button></div>
 
+        <h4>Break a sensor <span class="muted">(test the twin's diagnosis)</span></h4>
+        <div class="row"><select id="sf-station"></select> <select id="sf-sensor"></select></div>
+        <div class="row"><select id="sf-fault">
+          <option value="stuck">Stuck (repeats itself)</option><option value="drift">Drift (wanders off, per day)</option>
+          <option value="clog">Clog the rain gauge</option><option value="battery">Failing battery</option>
+          <option value="radio">Broken radio</option></select>
+          <input id="sf-rate" type="number" step="0.001" value="0.01" title="drift per day, in the sensor's unit">
+          <button id="sf-go" type="button">Break it</button></div>
+        <p class="note">It stays broken until you cancel it here or a technician fixes it (Manage → Orders → Sensor service).</p>
+
         <h4>Your changes</h4>
         <div id="nature-log" class="ctl-log"></div>
       </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=twin-4"></script>
+  <script type="module" src="/static/app.js?v=m5-3"></script>
 </body>
 </html>

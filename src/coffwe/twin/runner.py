@@ -28,14 +28,26 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from coffwe.estate_data import BLOCKS
+from coffwe.twin.alerts import EntityAlerts
 from coffwe.twin.crop import CropFilter, block_from_mast
+from coffwe.twin.diagnosis import Diagnoser, Reading
+from coffwe.twin.inventory import InventoryAlerts
 from coffwe.twin.livestock import LivestockFilter
 from coffwe.twin.reconcile import reconcile_day
 from coffwe.twin.service import model_fingerprint
 from coffwe.twin.soilwater import SoilWaterFilter
 
 IST = ZoneInfo("Asia/Kolkata")
-ESTIMATORS = ("soilwater.py", "crop.py", "livestock.py", "reconcile.py", "runner.py")
+ESTIMATORS = (
+    "soilwater.py",
+    "crop.py",
+    "livestock.py",
+    "reconcile.py",
+    "diagnosis.py",
+    "alerts.py",
+    "inventory.py",
+    "runner.py",
+)
 BLOOM_DAYS = 4  # coffee flowers stay open (and full of nectar) ~3-4 days
 SPINUP_DAYS = 450  # on a fresh start, replay the crop records back to last year's blossom
 REPLAY_DAYS = 21  # ...and the herd and hive records over the last three weeks
@@ -78,6 +90,10 @@ class TwinState:
     livestock: LivestockFilter | None = None  # set up on the first day it runs
     daily_done: date | None = None  # the last estate day the daily estimators have run
     last_wx: dict = field(default_factory=lambda: dict(FALLBACK))
+    diag: Diagnoser = field(default_factory=Diagnoser)
+    entity_alerts: EntityAlerts = field(default_factory=EntityAlerts)
+    inventory_alerts: InventoryAlerts = field(default_factory=InventoryAlerts)
+    diag_seen: datetime | None = None  # readings that arrived up to here have been looked at
     stats: dict = field(default_factory=lambda: {"hours": 0, "rows": 0, "events": 0})
 
 
@@ -87,6 +103,10 @@ def fingerprint() -> str:
     for name in ESTIMATORS:
         h.update((Path(__file__).parent / name).read_bytes())
     return h.hexdigest()
+
+
+def _jsonable(d: dict) -> dict:
+    return {k: (v.isoformat() if isinstance(v, datetime | date) else v) for k, v in d.items()}
 
 
 def hour_floor(t: datetime) -> datetime:
@@ -116,6 +136,7 @@ class TwinRunner:
             with psycopg.connect(self.db_url) as c:
                 c.execute("DELETE FROM twin_state WHERE source = 'estimated'")
                 c.execute("DELETE FROM twin_events")
+                c.execute("DELETE FROM twin_alerts")
                 run_id = c.execute(
                     "INSERT INTO twin_runs (started_at, model_fingerprint, resynced, notes)"
                     " VALUES (%s, %s, true, 'twin estimators started') RETURNING id",
@@ -206,11 +227,16 @@ class TwinRunner:
             else:
                 wx[m] = sum(vals) / len(vals)
         s.last_wx = wx
+        quarantined = self._diagnose(c, t1)  # M5: look at everything that arrived this hour
+        probes = {b: v for b, v in probes.items() if f"FS-{b}-soil_moisture" not in quarantined}
         if t0.astimezone(IST).hour == 23:  # the estate day is over: the daily estimators
             self._daily_catch_up(c, t0.astimezone(IST).date())
         n_events = len(s.soil.events)
         s.soil.predict(wx)
         s.soil.update(probes, t0)
+        estimate = s.soil.estimate()
+        s.diag.probe_biases(t1, {b: v["probe_bias"] for b, v in estimate.items()})
+        self._write_alerts(c, s.diag)
         out = []
         for code, est in s.soil.estimate().items():
             for attr, (value, sd) in est.items():
@@ -243,6 +269,86 @@ class TwinRunner:
         s.stats["rows"] += len(out)
         s.stats["events"] += len(s.soil.events) - n_events
 
+    # --- M5: sensor and station diagnosis -------------------------------------------------
+
+    def _diagnose(self, c: psycopg.Connection, t1: datetime) -> set[str]:
+        """Feed the diagnoser everything that arrived since it last looked (up to the end of
+        this hour plus the arrival lag): readings, station status changes and the
+        technicians' jobs. Returns the sensors / stations now quarantined."""
+        s = self.s
+        cut = t1 + ARRIVAL_LAG
+        since = s.diag_seen or (t1 - timedelta(hours=1))
+        if cut <= since:
+            return s.diag.quarantined()
+        rows = c.execute(
+            "SELECT s.code, st.code, s.measurement, r.measured_at, r.received_at, r.value,"
+            " r.battery_v FROM sensor_readings r JOIN sensors s ON s.id = r.sensor_id"
+            " JOIN sensor_stations st ON st.id = s.station_id"
+            " WHERE r.received_at > %s AND r.received_at <= %s",
+            (since, cut),
+        ).fetchall()
+        statuses = c.execute(
+            "SELECT st.code, e.status, e.occurred_at FROM station_status_events e"
+            " JOIN sensor_stations st ON st.id = e.station_id"
+            " WHERE e.occurred_at > %s AND e.occurred_at <= %s ORDER BY e.occurred_at",
+            (since, cut),
+        ).fetchall()
+        jobs = [
+            {"station": st, "sensor": sensor, "job": job}
+            for st, sensor, job in c.execute(
+                "SELECT st.code, s.code, j.job FROM sensor_service_log j"
+                " JOIN sensor_stations st ON st.id = j.station_id"
+                " LEFT JOIN sensors s ON s.id = j.sensor_id"
+                " WHERE j.serviced_at > %s AND j.serviced_at <= %s ORDER BY j.serviced_at",
+                (since, cut),
+            )
+        ]
+        s.diag.observe(cut, [Reading(*r) for r in rows], statuses, jobs)
+        for j in jobs:  # a recalibrated or new soil probe: the twin forgets its old bias
+            sensor = j["sensor"] or ""
+            if sensor.endswith("-soil_moisture") and j["job"] in ("recalibrate", "replace"):
+                s.soil.reset_bias(sensor.split("-")[1])
+        s.diag_seen = cut
+        return s.diag.quarantined()
+
+    def _write_alerts(self, c: psycopg.Connection, book) -> None:
+        with c.cursor() as cur:
+            for a in book.pending_writes():
+                entity, kind = a.key
+                row = (
+                    a.raised_at,
+                    a.resolved_at,
+                    entity,
+                    kind,
+                    a.category,
+                    a.severity,
+                    a.title[:160],
+                    a.evidence,
+                    a.quarantine,
+                    psycopg.types.json.Jsonb(_jsonable(a.detail)),
+                )
+                if a.db_id is None:
+                    a.db_id = cur.execute(
+                        "INSERT INTO twin_alerts (raised_at, resolved_at, entity, kind, category,"
+                        " severity, title, evidence, quarantine, detail) VALUES"
+                        " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                        row,
+                    ).fetchone()[0]
+                else:
+                    cur.execute(
+                        "UPDATE twin_alerts SET resolved_at = %s, severity = %s, evidence = %s,"
+                        " quarantine = %s, detail = twin_alerts.detail || %s WHERE id = %s",
+                        (
+                            a.resolved_at,
+                            a.severity,
+                            a.evidence,
+                            a.quarantine,
+                            psycopg.types.json.Jsonb(_jsonable(a.detail)),
+                            a.db_id,
+                        ),
+                    )
+                a.dirty = False
+
     # --- once a day ------------------------------------------------------------------------
 
     def _daily_catch_up(self, c: psycopg.Connection, through: date) -> None:
@@ -264,6 +370,10 @@ class TwinRunner:
         self._crop_days(c, day)
         self._livestock_day(c, day, wx_day=self._rain_today(c, day))
         reconcile_day(c, day)  # what it inferred vs what was asked for and written down
+        s.entity_alerts.daily(c, day, s.soil, s.crop, s.livestock)  # M5b
+        self._write_alerts(c, s.entity_alerts)
+        s.inventory_alerts.daily(c, day, s.crop)  # M5c
+        self._write_alerts(c, s.inventory_alerts)
         s.daily_done = day
 
     def _replay_days(self, now: datetime) -> None:
@@ -429,7 +539,20 @@ class TwinRunner:
                 (day,),
             ).fetchall()
         )
-        f.hive_day(day, wx_day, bloom, {k: float(v) for k, v in harvested.items()})
+        fed = dict(
+            c.execute(
+                "SELECT h.code, sum(x.sugar_kg) FROM hive_feedings x JOIN hives h"
+                " ON h.id = x.hive_id WHERE x.fed_on = %s GROUP BY 1",
+                (day,),
+            ).fetchall()
+        )
+        f.hive_day(
+            day,
+            wx_day,
+            bloom,
+            {k: float(v) for k, v in harvested.items()},
+            {k: float(v) for k, v in fed.items()},
+        )
         for hive, frames, stores in c.execute(
             "SELECT h.code, i.frames, i.stores_kg FROM hive_inspections i JOIN hives h"
             " ON h.id = i.hive_id WHERE i.inspected_on = %s",

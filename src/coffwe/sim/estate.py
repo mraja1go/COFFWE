@@ -55,6 +55,7 @@ from coffwe.sim.pests import PestModel, rust_temperature_weight
 from coffwe.sim.plants import PlantLayer
 from coffwe.sim.policy import DEFAULTS as POLICY_DEFAULTS
 from coffwe.sim.policy import effective as effective_policy
+from coffwe.sim.produce import Produce
 from coffwe.sim.rng import stream
 from coffwe.sim.weather import generate_weather_for_seed
 from coffwe.sim.wildlife import WildlifeModel
@@ -155,6 +156,7 @@ class Estate:
         self.scouting = stream(seed, "scouting")  # sampling noise in the keeper's pest counts
         self.crop_records = CropRecords(seed)  # blossom diary, crop counts, ripeness, register
         self.hive_inspections = HiveInspections(seed)  # the beekeeper's weekly round
+        self.produce = Produce(seed)  # pepper, areca and honey lots, and their stores
         self.machines = MachineModel(stream(seed, "machines"))
         self.organics = OrganicsModel(self.harvest.ledger, ledger_from=EVENTS_START)
         self.workforce = stream(seed, "workforce")  # absences, field-work blocks
@@ -359,6 +361,11 @@ class Estate:
             if getattr(self, "hive_inspections", None) is None:  # (checkpoints before M4c)
                 self.hive_inspections = HiveInspections(seed)
             self.hive_inspections.on_day(day, bees)
+        if getattr(self, "produce", None) is None:  # (a checkpoint from before M5c)
+            self.produce = Produce(seed)
+        self.produce.on_day(
+            day, plants, bees.harvests if bees is not None else [], mast_rain, mast_solar
+        )
 
         # The organic loop, routine field work, and machine wear from today's work.
         organics.on_day(day, list(cattle.herd.values()) if cattle else None, activity["pulped_kg"])
@@ -400,8 +407,11 @@ class Estate:
         # Who did what today, and how every animal, hive and machine is doing.
         next_day = day + timedelta(days=1)
         if self.agents is not None:  # what each worker actually did today
-            self.worker_rows += [agent_worker_row(r, day) for r in self.agents.records
-                                 if r["date"] == day.isoformat()]  # fmt: skip
+            self.worker_rows += [
+                agent_worker_row(r, day)
+                for r in self.agents.records
+                if r["date"] == day.isoformat()
+            ]
         else:
             self.worker_rows += worker_days(
                 self.workforce,
@@ -613,7 +623,12 @@ class Estate:
                 )
                 return {"honey_kg": kg}
             if what == "feed":
-                col.stores_kg += float(a.get("kg", 0.5))
+                kg = float(a.get("kg", 0.5))
+                col.stores_kg += kg
+                self.bees.feedings = getattr(self.bees, "feedings", [])
+                self.bees.feedings.append(  # the beekeeper writes it in the hive book
+                    {"day": day, "hive_code": col.hive_code, "sugar_kg": kg, "reason": "your order"}
+                )
                 return {"stores_kg": round(col.stores_kg, 2)}
             if what == "requeen":
                 col.old_queens.append((col.queen_origin, col.queen_since, day))
@@ -628,6 +643,18 @@ class Estate:
             kg = nm.apply(day, i, product, float(a.get("kg_per_ha", 100)), "your order")
             self._use_stock(day, product, kg, block, f"{PRODUCTS[product]['name']} (your order)")
             return {"applied_kg": round(kg, 1), "block": block, "product": product}
+        if action == "sensor_service":  # the technician's visit, in the maintenance log
+            if getattr(self, "sensor_jobs", None) is None:
+                self.sensor_jobs = []
+            job = {
+                "at": self.now,
+                "station": a["station"],
+                "sensor": a.get("sensor"),
+                "job": a["job"],
+                "note": a.get("note", ""),
+            }
+            self.sensor_jobs.append(job)
+            return {"job": a["job"], "station": a["station"]}
         if action == "soil_test":
             nm = self._soil_model()
             if getattr(self, "lab_rng", None) is None:

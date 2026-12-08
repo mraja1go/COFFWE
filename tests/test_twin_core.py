@@ -207,7 +207,11 @@ def test_model_change_triggers_a_resync(url, monkeypatch):
     again = TwinService(url).start()
     assert again["resynced"] is True and first["fingerprint"] == model_fingerprint()
     with psycopg.connect(url) as c:
-        assert c.execute("SELECT count(*) FROM twin_state").fetchone()[0] == 0
+        # it clears its *own* beliefs (the estimators' rows belong to their own service)
+        assert (
+            c.execute("SELECT count(*) FROM twin_state WHERE source = 'observed'").fetchone()[0]
+            == 0
+        )
 
 
 def test_tick_persists_one_belief_per_sim_hour(url):

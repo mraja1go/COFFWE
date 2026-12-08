@@ -45,8 +45,9 @@ def test_dry_season_irrigation_relieves_stress_within_the_reservoir(dry_season):
     import copy
 
     base, wet = copy.deepcopy(dry_season), copy.deepcopy(dry_season)
-    wet.controls.add("policy", {"dry_irrigation": True, "dry_stress_threshold": 0.3},
-                     wet.now, None, wet.now)  # fmt: skip
+    wet.controls.add(
+        "policy", {"dry_irrigation": True, "dry_stress_threshold": 0.3}, wet.now, None, wet.now
+    )
     for _ in range(20):
         base.step_day()
         wet.step_day()
@@ -91,6 +92,13 @@ def test_orders_spray_service_hive_and_replant():
     assert all(p.protection == 1.0 for p in e.pests.block_units("B8"))
     assert e.machines.machines["PULPER-01"].status == "maintenance"
     assert "stores_kg" in done["hive"].result or "note" in done["hive"].result
+    if "stores_kg" in done["hive"].result:  # the beekeeper writes the feeding in the log
+        assert e.bees.feedings[-1] | {} == {
+            "day": e.day,
+            "hive_code": "HV-01",
+            "sugar_kg": 1.0,
+            "reason": "your order",
+        }
     assert done["replant"].result["replanted"] >= 0
     with pytest.raises(ValueError):
         e.controls.add("order", {"action": "teleport"}, e.now, None, e.now)

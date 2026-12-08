@@ -301,3 +301,138 @@ def livestock(run_dir: Path, start: str = "2026-11-25", end: str = "2027-05-01")
         "stores_coverage_2sd": float(np.mean(h_cov)),
         "milk_drops": [e for e in f.events if e["kind"] == "milk drop"],
     }
+
+
+# --- M5: a fault trial for the diagnosis ---------------------------------------------------
+
+TRIAL_FAULTS = [  # (day, fault, station, sensor, rate, expected alert kind, repair job)
+    (4, "stuck", "FS-B3", "FS-B3-soil_moisture", 0.0, "stuck", "replace"),
+    (7, "drift", "FS-B5", "FS-B5-soil_moisture", 0.012, "drift", "recalibrate"),
+    (10, "drift", "FS-B7", "FS-B7-air_temperature", 0.8, "drift", "recalibrate"),
+    (13, "clog", "WX-CORE", "WX-CORE-rainfall", 0.0, "clogged", "clean"),
+    (16, "battery", "FS-B9", None, 0.0, "battery failing", "battery"),
+    (19, "radio", "FS-B2", None, 0.0, "radio fault", "radio"),
+]
+REPAIR_AFTER_DAYS = 6
+
+
+def diagnosis_trial(
+    run_dir: Path, start: str = "2026-04-01", days: int = 32, seed: int = 9, faults=TRIAL_FAULTS
+) -> dict:
+    """Truth from a finished run -> the live devices (with faults injected on a schedule and
+    repaired REPAIR_AFTER_DAYS later) -> only what's delivered -> the diagnoser (and the
+    soil filter, for the model-based probe check). Scores each fault: caught? how fast?
+    cleared after the repair? -- and counts false alarms on healthy equipment."""
+    from coffwe.feed.live_devices import STEP, LiveDevices
+    from coffwe.twin.diagnosis import Diagnoser, Reading
+
+    src = ParquetTruthSource(run_dir)
+    refs = {s.code: s for s in src.sensors()}
+    t0 = pd.Timestamp(start, tz="Asia/Kolkata")
+    times = pd.date_range(t0, periods=days * 96, freq="15min")
+    series = {
+        c: src.series(r).reindex(times).ffill().fillna(0.0).to_numpy() for c, r in refs.items()
+    }
+    dev, diag, soil = LiveDevices(seed), Diagnoser(), SoilWaterFilter(seed=1)
+    inbox: list = []  # (delivered_at, message)
+    alerts: list = []
+    natural: set = set()  # natural faults the devices made (from the answer key)
+    jobs_due = {}
+    for k, t in enumerate(times):
+        tt = t.to_pydatetime()
+        day = k // 96
+        if k % 96 == 0:
+            for f in faults:
+                if f[0] == day:
+                    dev.inject(f[1], f[2], f[3], f[4])
+                    jobs_due[day + REPAIR_AFTER_DAYS] = jobs_due.get(
+                        day + REPAIR_AFTER_DAYS, []
+                    ) + [f]
+        truth = {c: float(v[k]) for c, v in series.items()}
+        msgs, labels, status = dev.step(
+            tt, truth, truth["WX-CORE-rainfall"] * 4, truth["WX-CORE-solar_radiation"]
+        )
+        natural |= {
+            (f"sensor:{lb['sensor_code']}", lb["fault"])
+            for lb in labels
+            if lb["fault"] in ("stuck", "spike")
+        }
+        inbox += [(m["delivered_at"], m) for m in msgs]
+        statuses = [(st, state, tt) for st, state in status]
+        jobs = []
+        if k % 96 == 40 and day in jobs_due:  # the technician comes at 10:00
+            for f in jobs_due.pop(day):
+                status += dev.repair(f[6], f[2], f[3])
+                jobs.append({"station": f[2], "sensor": f[3], "job": f[6]})
+        if k % 4 == 3 or jobs or statuses:  # the twin looks once an hour
+            now = tt + STEP
+            arrived = [m for d, m in inbox if d <= now]
+            inbox = [(d, m) for d, m in inbox if d > now]
+            rs = [
+                Reading(
+                    m["sensor_code"],
+                    m["station_code"],
+                    m["measurement"],
+                    m["measured_at"],
+                    m["delivered_at"],
+                    float(m["value"]),
+                    m.get("battery_v"),
+                )
+                for m in arrived
+            ]
+            diag.observe(now, rs, statuses, jobs)
+            if k % 4 == 3:  # the soil filter's hour: mast weather + trusted probes
+                hour = [r for r in rs if tt - timedelta(minutes=45) <= r.measured_at <= tt]
+                q = diag.quarantined()
+                wx = {"rainfall": sum(r.value for r in hour if r.sensor == "WX-CORE-rainfall")}
+                for m_, default in (
+                    ("air_temperature", 20.0),
+                    ("relative_humidity", 80.0),
+                    ("solar_radiation", 0.0),
+                    ("barometric_pressure", 875.0),
+                ):
+                    v = [r.value for r in hour if r.sensor == f"WX-CORE-{m_}"]
+                    wx[m_] = float(np.mean(v)) if v else default
+                probes = {}
+                for r in hour:
+                    if r.measurement == "soil_moisture" and r.sensor not in q:
+                        probes.setdefault(r.station.split("-")[1], []).append(r.value)
+                soil.predict(wx)
+                soil.update(probes)
+                for j in jobs:  # a recalibrated / new probe: forget its old bias
+                    if (
+                        j["sensor"]
+                        and j["sensor"].endswith("soil_moisture")
+                        and j["job"] in ("recalibrate", "replace")
+                    ):
+                        soil.reset_bias(j["sensor"].split("-")[1])
+                diag.probe_biases(now, {b: v["probe_bias"] for b, v in soil.estimate().items()})
+            alerts += [a for a in diag.pending_writes() if a not in alerts]
+    out = {"faults": [], "false_alarms": [], "natural_caught": []}
+    injected = {(f"sensor:{f[3]}" if f[3] else f"station:{f[2]}", f[5]) for f in faults}
+    for f in faults:
+        entity = f"sensor:{f[3]}" if f[3] else f"station:{f[2]}"
+        began = times[f[0] * 96].to_pydatetime()
+        repaired = times[min((f[0] + REPAIR_AFTER_DAYS) * 96 + 40, len(times) - 1)].to_pydatetime()
+        hits = [a for a in alerts if a.key == (entity, f[5]) and a.raised_at >= began]
+        first = min((a.raised_at for a in hits), default=None)
+        cleared = any(a.resolved_at and a.resolved_at >= repaired for a in hits)
+        out["faults"].append(
+            {
+                "fault": f[1],
+                "where": f[3] or f[2],
+                "caught": first is not None,
+                "delay_h": round((first - began).total_seconds() / 3600, 1) if first else None,
+                "cleared_after_repair": cleared,
+            }
+        )
+    for a in alerts:
+        if a.key[1] in ("spike", "silent") or a.key in injected:
+            continue
+        if a.key in natural:  # a real (natural) fault, rightly caught
+            out["natural_caught"].append(a.key)
+            continue
+        if any(a.key[0] == e for e, _ in injected) and a.key[1] in ("browned out",):
+            continue  # (the failing battery's brownout is the same fault, later)
+        out["false_alarms"].append((a.key, a.evidence))
+    return out

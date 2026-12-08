@@ -130,6 +130,83 @@ def test_a_requeen_order_reaches_the_books(live):
     assert got == ("requeened",)
 
 
+def test_doing_an_alert_sends_its_order_and_moves_it_to_actioned(live):
+    """'Do it' sends the alert's order to the estate and marks the alert actioned, once;
+    the twin's later updates to the alert keep the mark."""
+    import pytest as _pt
+    from psycopg.types.json import Jsonb
+
+    from coffwe.twin.views import act_on_alert, alerts
+
+    now = live.s.clock.now()
+    with psycopg.connect(live.pg_url) as c:
+        c.execute("DELETE FROM twin_alerts")
+        aid = c.execute(
+            "INSERT INTO twin_alerts (raised_at, entity, kind, category, severity, title, evidence,"
+            " detail) VALUES (%s, 'hive:HV-03', 'stores low', 'hive', 'act', 'HV-03: stores"
+            " running low', '0.2 kg', %s) RETURNING id",
+            (now, Jsonb({"order": {"action": "hive", "do": "feed", "hive": "HV-03", "kg": 1.0}})),
+        ).fetchone()[0]
+    out = act_on_alert(live.pg_url, live, aid)
+    assert out["control"]["params"]["hive"] == "HV-03"
+    assert out["control"]["note"].startswith("twin alert:")
+    with _pt.raises(ValueError, match="already been actioned"):
+        act_on_alert(live.pg_url, live, aid)  # (a second click does nothing)
+    with psycopg.connect(live.pg_url) as c:  # the twin updates the alert, as it does hourly
+        c.execute(
+            "UPDATE twin_alerts SET evidence = '0.1 kg', detail = twin_alerts.detail || %s"
+            " WHERE id = %s",
+            (Jsonb({"order": {"action": "hive", "do": "feed", "hive": "HV-03"}}), aid),
+        )
+    a = next(x for x in alerts(live.pg_url, now) if x["id"] == aid)
+    assert a["detail"]["actioned"]["control_id"] == out["control"]["id"]
+    assert a["detail"]["actioned"]["order_status"] in ("active", "done")
+
+
+def test_an_earlier_order_is_linked_and_a_problem_still_there_comes_back(live):
+    from datetime import timedelta as td
+
+    from psycopg.types.json import Jsonb
+
+    from coffwe.twin.views import STILL_THERE_AFTER, act_on_alert, alerts
+
+    now = live.s.clock.now()
+    title = "B5: soil drying out"
+    with psycopg.connect(live.pg_url) as c:
+        c.execute("DELETE FROM twin_alerts")
+        aid = c.execute(
+            "INSERT INTO twin_alerts (raised_at, entity, kind, category, severity, title,"
+            " evidence, detail) VALUES (%s, 'block:B5', 'drying', 'block', 'act', %s, '9%%', %s)"
+            " RETURNING id",
+            (now, title, Jsonb({"order": {"action": "irrigate", "block": "B5", "mm": 25}})),
+        ).fetchone()[0]
+    # an order sent from this alert the old way (note only): linked on the next read
+    ctl = live.add_control(
+        "order", {"action": "irrigate", "block": "B5", "mm": 25}, None, None, f"twin alert: {title}"
+    )
+    live._log_controls()
+    a = next(x for x in alerts(live.pg_url, now) if x["id"] == aid)
+    assert (
+        a["detail"]["actioned"]["control_id"] == ctl["id"] and not a["detail"]["actioned"]["stale"]
+    )
+    with pytest.raises(ValueError, match="already been actioned"):
+        act_on_alert(live.pg_url, live, aid)  # (still pending: no second order)
+    # the order is done, two days pass, the twin still sees the block dry: back to you
+    with psycopg.connect(live.pg_url) as c:
+        c.execute("UPDATE control_log SET status = 'done' WHERE control_id = %s", (ctl["id"],))
+    # (an order's recorded time is the simulator's, up to 2 h ahead of the clock)
+    later = now + STILL_THERE_AFTER + td(hours=4)
+    a = next(x for x in alerts(live.pg_url, later) if x["id"] == aid)
+    assert a["detail"]["actioned"]["stale"]
+    live.s.clock.set(sim=later, running=False)
+    out = act_on_alert(live.pg_url, live, aid)  # acting again is allowed now
+    with psycopg.connect(live.pg_url) as c:
+        detail = c.execute("SELECT detail FROM twin_alerts WHERE id = %s", (aid,)).fetchone()[0]
+    assert detail["actioned"]["control_id"] == out["control"]["id"]
+    assert detail["earlier_actions"][0]["control_id"] == ctl["id"]
+    live.s.clock.set(sim=now, running=False)
+
+
 def test_resume_continues_exactly_where_it_stopped(live, db_url):
     live.save()
     before = (live.s.estate.now, live.s.written_through)

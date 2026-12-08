@@ -13,6 +13,19 @@ readings and moves it forward one 15-minute interval at a time:
 The behaviours and their rates are exactly devices.py's (same constants); only the
 order of random draws differs, so a live feed is statistically -- not reading for
 reading -- the same as a replayed one. Every reading still carries its fault label.
+
+Faults you inject from the Nature panel (Phase 4 M5) sit on top of the natural ones, and
+stay until a technician fixes them (a sensor-service order) or you cancel them:
+
+  stuck    the sensor repeats its last reading                     label "stuck"
+  drift    its reading wanders off at a steady rate per day        label "drift"
+  clog     the rain gauge's funnel is blocked: rain goes unseen     label "clogged"
+  battery  the station's battery fails: the charge drains ~a third a day, the voltage
+           sags, then the station browns out                       fate "brownout"
+  radio    the antenna is damaged: the link stays bad, readings are buffered (or lost)
+
+Repairs: clean (unclog the gauge), recalibrate (zero the bias and drift), replace (a new
+sensor: new small calibration error, no fault), battery (a fresh battery), radio (fixed).
 """
 
 import math
@@ -46,6 +59,9 @@ from coffwe.feed.truth import REPORT_MINUTES, SensorRef, all_sensors
 from coffwe.sim.rng import stream
 
 STEP = timedelta(minutes=REPORT_MINUTES)
+FAILING_BATTERY_DRAIN = 0.3  # a failing battery holds no charge: ~a third gone a day
+INJECTABLE = ("stuck", "drift", "clog", "battery", "radio")
+JOBS = ("clean", "recalibrate", "replace", "battery", "radio")
 
 
 @dataclass
@@ -62,12 +78,18 @@ class SensorState:
     clog_age: int = 0
     caught: float = 0.0  # tipping bucket: water caught so far (keeps the remainder)
     tips: int = 0
+    forced_stuck: bool = False  # injected faults (Nature panel)
+    forced_drift_per_day: float = 0.0
+    forced_drift: float = 0.0
+    forced_clog: bool = False
 
     def read(self, x: float, t: datetime) -> tuple[float, str]:
         """One reading of true value x at time t -> (value, fault label)."""
         m, model, rng = self.ref.measurement, MODELS[self.ref.measurement], self.rng
         if m == "rainfall":
-            if self.clogged:
+            if self.forced_clog:
+                self.clogged = True  # (the Saturday round doesn't clear a blocked funnel)
+            elif self.clogged:
                 self.clog_age += 1
                 if t.weekday() == RAIN_CLOG_CLEARED_WEEKDAY and self.clog_age > 4:
                     self.clogged = False  # the Saturday round clears the funnel
@@ -108,8 +130,17 @@ class SensorState:
             hours = rng.exponential(model.stuck_hours)
             self.stuck_left = max(1, int(hours * 60 / REPORT_MINUTES))
             self.stuck_value = self.last_value if self.last_value is not None else value
+        if self.forced_drift_per_day:
+            self.forced_drift += self.forced_drift_per_day / READINGS_PER_DAY
+            value += self.forced_drift
+            fault = fault or "drift"
+        if self.forced_stuck:
+            if self.last_value is not None:
+                self.stuck_value = self.last_value
+            self.stuck_left = max(self.stuck_left, 1)
         if self.stuck_left:  # a stuck sensor repeats the last reading it took
-            self.stuck_left -= 1
+            if not self.forced_stuck:
+                self.stuck_left -= 1
             value, fault = self.stuck_value, "stuck"
         if fault != "spike":
             if (
@@ -126,6 +157,19 @@ class SensorState:
             self.last_value = value
         return round(value, 4), fault
 
+    def repair(self, job: str) -> None:
+        model = MODELS[self.ref.measurement]
+        if job in ("clean", "replace"):
+            self.forced_clog, self.clogged, self.clog_age = False, False, 0
+        if job in ("recalibrate", "replace"):
+            self.bias, self.drift, self.forced_drift, self.forced_drift_per_day = 0.0, 0.0, 0.0, 0.0
+            if self.ref.measurement not in ("rainfall", "rain_detected", "motion_events"):
+                self.gain = 1.0
+        if job == "replace":  # a new sensor: a fresh (smaller) calibration error, no faults
+            self.forced_stuck, self.stuck_left = False, 0
+            if model.bias_sd:
+                self.bias = float(self.rng.normal(0, model.bias_sd / 3))
+
 
 @dataclass
 class StationState:
@@ -140,6 +184,9 @@ class StationState:
     solar_today: list[float] = field(default_factory=list)
     buffer: list[dict] = field(default_factory=list)  # readings waiting for the link
     seq: int = 0
+    forced_drain: bool = False  # injected: a failing battery
+    forced_radio: bool = False  # injected: a damaged antenna
+    radio_fixed: bool = False  # repaired: the link comes back at the next reading
 
     @property
     def battery_v(self) -> float:
@@ -180,9 +227,11 @@ class LiveDevices:
             if st.day != t.date():
                 if st.day is not None:
                     sun = float(np.mean(st.solar_today)) if st.solar_today else 200.0
-                    st.soc = float(
-                        np.clip(st.soc + BATTERY_CHARGE_PER_WM2 * sun - BATTERY_DRAIN_PER_DAY, 0, 1)
+                    drain = BATTERY_DRAIN_PER_DAY + (
+                        FAILING_BATTERY_DRAIN if st.forced_drain else 0
                     )
+                    charge = 0.0 if st.forced_drain else BATTERY_CHARGE_PER_WM2 * sun
+                    st.soc = float(np.clip(st.soc + charge - drain, 0, 1))
                     was = st.browned_out
                     if st.browned_out and st.soc > RECOVER_ABOVE:
                         st.browned_out = False
@@ -195,7 +244,11 @@ class LiveDevices:
             # --- radio link: one step of the good/bad chain
             u = st.rng.random()
             was_bad = st.bad
-            if st.bad:
+            if st.forced_radio:
+                st.bad = True
+            elif st.radio_fixed:  # (so the buffer below is flushed, as on any reconnection)
+                st.bad, st.radio_fixed = False, False
+            elif st.bad:
                 st.bad = u >= LINK_BAD_TO_GOOD
             else:
                 st.bad = u < LINK_GOOD_TO_BAD + (LINK_RAIN_PENALTY if rain_mm_h > 5 else 0)
@@ -252,6 +305,55 @@ class LiveDevices:
                     self._label(s, t, x, value, fault, msg.get("link_status", "buffered"))
                 )
         return messages, labels, status
+
+    # --- faults you inject, and the technician's repairs ---------------------------------
+
+    def _station(self, code: str) -> StationState:
+        return next(st for st in self.stations if st.code == code)
+
+    def _sensor(self, code: str) -> SensorState:
+        return next(s for st in self.stations for s in st.sensors if s.ref.code == code)
+
+    def inject(
+        self,
+        fault: str,
+        station: str,
+        sensor: str | None = None,
+        rate: float = 0.0,
+        on: bool = True,
+    ) -> None:
+        """Start (on=True) or stop an injected fault."""
+        if fault == "battery":
+            self._station(station).forced_drain = on
+        elif fault == "radio":
+            self._station(station).forced_radio = on
+        else:
+            s = self._sensor(sensor)
+            if fault == "stuck":
+                s.forced_stuck = on
+                if not on:
+                    s.stuck_left = 0
+            elif fault == "drift":
+                s.forced_drift_per_day = rate if on else 0.0
+            elif fault == "clog":
+                s.forced_clog = on
+
+    def repair(self, job: str, station: str, sensor: str | None = None) -> list[tuple]:
+        """A technician's job. Returns the station status change, if any."""
+        st = self._station(station)
+        status = []
+        if job == "battery":
+            st.forced_drain, st.soc = False, 1.0
+            if st.browned_out:
+                st.browned_out = False
+                status.append((st.code, "online"))
+        elif job == "radio":
+            st.forced_radio, st.radio_fixed = False, st.bad
+        else:
+            for s in st.sensors:
+                if sensor is None or s.ref.code == sensor:
+                    s.repair(job)
+        return status
 
     @staticmethod
     def _label(s, t, x, value, fault, fate, msg=None) -> dict:

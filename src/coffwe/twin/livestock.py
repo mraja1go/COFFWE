@@ -20,7 +20,8 @@ Weight (per cow) -- a scalar Kalman filter
 Hives (per colony) -- an ensemble Kalman filter around the simulator's bee physics
   Strength (frames of bees) grows in a nectar flow and shrinks in a dearth; stores fill
   when bees can forage (no heavy rain) and are eaten daily. The twin knows the flow
-  calendar, the rain gauge, the coffee bloom (blossom diary) and every honey harvest;
+  calendar, the rain gauge, the coffee bloom (blossom diary), every honey harvest and every
+  feeding of sugar syrup (the beekeeper's feeding log);
   each member has its own foraging efficiency. The beekeeper's weekly inspection
   (frames counted +-0.5, stores hefted +-35%) corrects it.
 """
@@ -189,7 +190,14 @@ class LivestockFilter:
             )
         return self.hives[hive]
 
-    def hive_day(self, day: date, rain_mm: float, coffee_bloom: float, harvested: dict) -> None:
+    def hive_day(
+        self,
+        day: date,
+        rain_mm: float,
+        coffee_bloom: float,
+        harvested: dict,
+        fed: dict | None = None,
+    ) -> None:
         flow_code, flow = BeeModel.flow_on(day)
         if flow_code and flow_code.endswith("COFFEE"):
             flow *= 1 + COFFEE_BLOOM_BOOST * coffee_bloom
@@ -208,6 +216,7 @@ class LivestockFilter:
             gathered = FORAGE_KG_PER_FRAME_DAY * h.forage * h.strength * flow if foraging else 0.0
             h.stores = h.stores + gathered - EAT_KG_PER_FRAME_DAY * h.strength
             h.stores = h.stores - harvested.get(h.hive, 0.0)
+            h.stores = h.stores + (fed or {}).get(h.hive, 0.0)  # sugar syrup, from the feeding log
             h.stores = np.clip(h.stores + self.rng.normal(0, STORES_NOISE, n), 0, SUPER_CAPACITY_KG)
 
     def inspect(self, hive: str, frames: float, stores_kg: float) -> None:

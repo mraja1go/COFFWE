@@ -89,7 +89,9 @@ def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path
         for k in range(4 * 6):
             t = t0 + timedelta(minutes=15 * k)
             for b in ("B3", "B5"):
-                rows.append((sensors[f"FS-{b}-soil_moisture"], t, t + timedelta(seconds=5), 0.30))
+                v = 0.30 + 0.004 * ((k * 7) % 5 - 2)  # (a real probe's noise: a flat 0.30
+                rows.append((sensors[f"FS-{b}-soil_moisture"], t, t + timedelta(seconds=5), v))
+                # would rightly be diagnosed as stuck and quarantined -- M5)
             rows.append((sensors["WX-CORE-rainfall"], t, t + timedelta(seconds=5), 0.0))
         c.cursor().executemany(
             "INSERT INTO sensor_readings (sensor_id, measured_at, received_at, value, quality,"

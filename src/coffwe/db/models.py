@@ -1270,3 +1270,70 @@ class WeatherRegister(Base):
     tmin_c: Mapped[float]
     tmax_c: Mapped[float]
     tmean_c: Mapped[float]
+
+
+class SensorServiceLog(Base):
+    """The technician's log: a sensor or station cleaned, recalibrated, replaced, given a new
+    battery, or its radio fixed -- what the twin knows about repairs (M5)."""
+
+    __tablename__ = "sensor_service_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    serviced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    station_id: Mapped[int] = mapped_column(ForeignKey("sensor_stations.id"), index=True)
+    sensor_id: Mapped[int | None] = mapped_column(ForeignKey("sensors.id"))
+    job: Mapped[str] = mapped_column(String(16))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class TwinAlert(Base):
+    """Something the twin thinks needs attention (M5): a faulty sensor or station, an entity
+    at risk, stock running low. Raised, updated while it lasts, resolved when it's over.
+    `detail` holds the evidence numbers and any suggested order."""
+
+    __tablename__ = "twin_alerts"
+    __table_args__ = (Index("ix_twin_alerts_raised", "raised_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # estate time
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    entity: Mapped[str] = mapped_column(String(48))  # "sensor:FS-B4-soil_moisture", "block:B5"
+    kind: Mapped[str] = mapped_column(String(32))  # "stuck", "battery failing", "low stock"
+    category: Mapped[str] = mapped_column(String(16))  # sensor / station / block / cow / ...
+    severity: Mapped[str] = mapped_column(String(8))  # urgent / act / watch / info
+    title: Mapped[str] = mapped_column(String(160))
+    evidence: Mapped[str] = mapped_column(Text)
+    quarantine: Mapped[bool] = mapped_column(server_default="false")
+    detail: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+
+
+class ProduceLot(Base):
+    """A lot of pepper, areca or honey from harvest to dispatch (M5c). Coffee has its own
+    batches (harvest_batches) with the same stages."""
+
+    __tablename__ = "produce_lots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(24), unique=True)  # "PP-261220-B3"
+    product: Mapped[str] = mapped_column(String(12), index=True)  # pepper / areca / honey
+    source: Mapped[str] = mapped_column(String(12))  # block or hive code
+    harvested_on: Mapped[date] = mapped_column(index=True)
+    fresh_kg: Mapped[float]
+    dry_kg: Mapped[float | None]
+    stage: Mapped[str] = mapped_column(String(12))  # harvested / drying / stored / dispatched
+    stage_since: Mapped[date | None]
+    site: Mapped[str | None] = mapped_column(String(12))  # DRY (yard) / STORE
+    dispatched_on: Mapped[date | None]
+
+
+class HiveFeeding(Base):
+    """The beekeeper's feeding log: sugar syrup given to a colony, and why (your order, or
+    the sugar-feeding policy). The twin adds it to the hive's stores."""
+
+    __tablename__ = "hive_feedings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fed_on: Mapped[date] = mapped_column(index=True)
+    hive_id: Mapped[int] = mapped_column(ForeignKey("hives.id"), index=True)
+    sugar_kg: Mapped[float]
+    reason: Mapped[str | None] = mapped_column(String(32))

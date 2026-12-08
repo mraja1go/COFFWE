@@ -583,7 +583,12 @@ class BeeModel:
                     c.stores_kg += pol["sugar_feed_kg"]
                     self.feedings = getattr(self, "feedings", [])
                     self.feedings.append(
-                        {"day": day, "hive_code": c.hive_code, "sugar_kg": pol["sugar_feed_kg"]}
+                        {
+                            "day": day,
+                            "hive_code": c.hive_code,
+                            "sugar_kg": pol["sugar_feed_kg"],
+                            "reason": "sugar-feeding policy",
+                        }
                     )
         # Re-stock one long-empty box per week by splitting the strongest colony, in a flow.
         if flow_code is None:

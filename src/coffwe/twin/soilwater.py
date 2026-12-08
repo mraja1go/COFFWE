@@ -93,6 +93,11 @@ class SoilWaterFilter:
             }
         return out
 
+    def reset_bias(self, block: str) -> None:
+        """A probe was recalibrated or replaced: its old bias is gone; learn it afresh."""
+        i = [b.code for b in BLOCKS].index(block)
+        self.bias[:, i] = self.rng.normal(0, BIAS_PRIOR_SD, self.n)
+
     # --- predict ------------------------------------------------------------------------
 
     def predict(self, wx: dict) -> None:

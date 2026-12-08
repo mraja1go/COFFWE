@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import * as models from "./models.js?v=twin-4";
+import * as models from "./models.js?v=m5-3";
 
 const $ = (id) => document.getElementById(id);
 const Z0 = 1200;
@@ -73,6 +73,7 @@ const wx = { simMs: null, wallMs: 0, speed: 1, running: false, cloud: 0.3, rain:
 window.coffweWeather = wx; // for screenshots and curious people in the browser console
 window.coffweSelect = (key) => select(E.key.indexOf(key));
 window.coffweFly = (x, y, dist = 60) => flyTo(v3(x, y, heightAt(x, y)), dist, 0.45);
+window.coffweArea = (code) => flyToArea(code);
 
 function sunPosition(ms) {
   // IST date-time -> solar elevation and azimuth at the estate (degrees -> radians)
@@ -915,7 +916,8 @@ function renderDetail(d) {
   const readings = d.kind === "station" ? `<div class="live-readings" data-station="${d.code}">${readingsHtml(d.code)}</div>` : "";
   const est = d.key.startsWith("animal:") || d.key.startsWith("hive:") ? twinBox([d.key])
     : d.kind === "station" && d.code.startsWith("FS-") ? twinBox([`sensor:${d.code}-soil_moisture`]) : "";
-  return liveBox + est + readings + renderDetailBody(d);
+  const diag = d.kind === "station" ? `<div class="station-diag" data-station="${d.code}">${stationAlertsHtml(d.code)}</div>` : "";
+  return liveBox + est + diag + readings + renderDetailBody(d);
 }
 
 // A station's sensors, live: redrawn on every state the twin pushes; changed values flash.
@@ -1261,7 +1263,8 @@ const describeOrder = (o) => ({
   spray: `spray ${o.product} on ${o.block}`, fertilize: `${o.kg_per_ha} kg/ha ${o.product} on ${o.block}`,
   irrigate: `irrigate ${o.block} with ${o.mm} mm`, pick: `${o.pickers} pickers to ${o.block}`,
   replant: `replant the gaps in ${o.block}`, soil_test: `soil test ${o.block === "all" ? "every block" : o.block}`,
-  service: `service ${o.asset}`, hive: `${o.do} hive ${o.hive}` })[o.action] || JSON.stringify(o);
+  service: `service ${o.asset}`, hive: `${o.do} hive ${o.hive}`,
+  sensor_service: `${o.job} ${o.sensor || o.station}` })[o.action] || JSON.stringify(o);
 
 async function loadAdvice() {
   const box = $("advice");
@@ -1369,12 +1372,21 @@ function orderFields() {
     service: `<select data-o="asset">${machines}</select>`,
     replant: blocks(),
     soil_test: blocks(true),
+    sensor_service: `${stationSelect("station")} <select data-o="sensor">${opt("", "the whole station")}</select> <select data-o="job">${opt("clean", "clean (rain gauge)")}${opt("recalibrate", "recalibrate")}${opt("replace", "replace the sensor")}${opt("battery", "new battery")}${opt("radio", "fix the radio")}</select>`,
   }[a];
+  if (a === "sensor_service") {
+    const st = $("o-fields").querySelector('[data-o="station"]'), sn = $("o-fields").querySelector('[data-o="sensor"]');
+    const fill = () => { sn.innerHTML = opt("", "the whole station") + sensorsOf(st.value).map((c) => opt(c, c.slice(st.value.length + 1).replaceAll("_", " "))).join(""); };
+    st.addEventListener("change", fill); fill();
+  }
 }
 $("o-action").addEventListener("change", orderFields);
 $("o-send").addEventListener("click", () => act(async () => {
   const params = { action: $("o-action").value };
-  for (const f of $("o-fields").querySelectorAll("[data-o]")) params[f.dataset.o] = f.type === "number" ? Number(f.value) : f.value;
+  for (const f of $("o-fields").querySelectorAll("[data-o]")) {
+    if (f.value === "" && f.dataset.o === "sensor") continue; // (the whole station)
+    params[f.dataset.o] = f.type === "number" ? Number(f.value) : f.value;
+  }
   const today = new Date(catalog ? catalog.estate_now : Date.now()).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const start = $("o-date").value && $("o-date").value !== today ? `${$("o-date").value}T00:00:00+05:30` : null;
   await sendOrder(params, start, "your order");
@@ -1663,6 +1675,8 @@ async function refreshTwin() {
     twin.truth = {};
     if (sc.available) for (const r of sc.rows) (twin.truth[r.entity] ||= {})[r.attribute] = r.truth;
     twin.score = sc;
+    twin.alerts = (await (await fetch("/api/twin/alerts")).json()).alerts;
+    document.querySelectorAll(".station-diag").forEach((box) => { box.innerHTML = stationAlertsHtml(box.dataset.station); });
   } catch (e) { /* the twin process may still be starting */ }
 }
 setInterval(async () => {
@@ -1754,7 +1768,10 @@ async function renderRecon() {
 function showTwinTab(name) {
   document.querySelectorAll("#twin .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.ttab === name));
   document.querySelectorAll("#twin .ttab").forEach((s) => { s.hidden = s.id !== `ttab-${name}`; });
-  if (name === "recon") renderRecon(); else renderTwinDrawer();
+  if (name === "recon") renderRecon();
+  else if (name === "alerts") renderAlerts();
+  else if (name === "stores") renderStores();
+  else { renderTwinDrawer(); renderDiagnosisScore(); }
 }
 document.querySelectorAll("#twin .tabs button").forEach((b) => b.addEventListener("click", () => showTwinTab(b.dataset.ttab)));
 $("recon-mismatch").addEventListener("change", renderRecon);
@@ -1762,3 +1779,108 @@ $("open-twin").addEventListener("click", async () => {
   $("twin").hidden = !$("twin").hidden;
   if (!$("twin").hidden) { await refreshTwin(); showTwinTab([...document.querySelectorAll("#twin .tabs button")].find((b) => b.classList.contains("on")).dataset.ttab); }
 });
+
+
+// --- M5: stations and their sensors (from the world's entities) -------------------------
+
+function stations() {
+  if (!E) return [];
+  return E.key.map((k, i) => [k, i]).filter(([k]) => k.startsWith("station:")).map(([, i]) => ({ code: E.code[i], name: E.name[i] }));
+}
+function sensorsOf(code) { // (the live sensor state knows each sensor's station)
+  return state ? Object.entries(state.sensors).filter(([, v]) => v.station === code).map(([c]) => c).sort() : [];
+}
+function stationSelect(name = "station") {
+  return `<select data-o="${name}">${stations().map((s2) => opt(s2.code, `${s2.code} · ${s2.name}`)).join("")}</select>`;
+}
+
+// --- Nature: break a sensor --------------------------------------------------------------
+
+function fillFaultForm() {
+  const st = $("sf-station");
+  if (!st.options.length) for (const s2 of stations()) st.append(el("option", { value: s2.code, textContent: `${s2.code} · ${s2.name}` }));
+  const f = $("sf-fault").value, sensors = sensorsOf(st.value);
+  const ok = (c) => (f === "clog" ? c.endsWith("-rainfall") : !/-(rainfall|rain_detected|motion_events)$/.test(c));
+  $("sf-sensor").innerHTML = ["battery", "radio"].includes(f) ? opt("", "(the whole station)") : sensors.filter(ok).map((c) => opt(c, c.slice(st.value.length + 1).replaceAll("_", " "))).join("") || opt("", "(no such sensor here)");
+  $("sf-rate").hidden = f !== "drift";
+}
+["sf-station", "sf-fault"].forEach((id) => $(id).addEventListener("change", fillFaultForm));
+$("open-nature").addEventListener("click", () => setTimeout(fillFaultForm, 50));
+$("sf-go").addEventListener("click", () => act(() => {
+  const params = { fault: $("sf-fault").value, station: $("sf-station").value };
+  if ($("sf-sensor").value) params.sensor = $("sf-sensor").value;
+  if (params.fault === "drift") params.rate = Number($("sf-rate").value);
+  return post("/api/estate/controls", { kind: "sensor_fault", params });
+}));
+
+// --- Twin drawer: alerts, stores, diagnosis score ------------------------------------------
+
+const SEV = { urgent: "nodata", act: "stale", watch: "ok", info: "ok" };
+const CAT_ORDER = ["sensor", "station", "block", "cow", "hive", "machine", "inventory", "produce"];
+async function renderAlerts() {
+  const d = await (await fetch("/api/twin/alerts")).json();
+  twin.alerts = d.alerts;
+  const fmt = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  const acted = (a) => (a.detail || {}).actioned;
+  // an order that's done, given two days to work, and the problem's still there: back to you
+  const open = d.alerts.filter((a) => !a.resolved_at && (!acted(a) || acted(a).stale));
+  const actioned = d.alerts.filter((a) => !a.resolved_at && acted(a) && !acted(a).stale);
+  const resolved = d.alerts.filter((a) => a.resolved_at);
+  const card = (a, extra = "") => `<div class="ctl ${a.resolved_at ? "muted" : ""}"><span class="badge ${a.resolved_at ? "ok" : SEV[a.severity]}">${a.resolved_at ? "resolved" : a.severity}</span> <b>${a.title}</b>${a.quarantine && !a.resolved_at ? ' <span class="tag">quarantined</span>' : ""}
+      <div class="small">${a.evidence}</div>
+      <div class="muted small">since ${fmt(a.raised_at)}${a.resolved_at ? ` · ${(a.detail || {}).resolved || "resolved"} (${fmt(a.resolved_at)})` : ""}</div>${extra}</div>`;
+  // 1. needs attention, by category, with "Do it"
+  const by = {};
+  for (const a of open) (by[a.category] ||= []).push(a);
+  let h = `<h4>Needs attention · ${open.length}</h4>` + (open.length ? CAT_ORDER.filter((c) => by[c]).map((c) => `<div class="muted small">${c}s</div>` + by[c].map((a) => {
+    const order = (a.detail || {}).order;
+    const again = acted(a) ? `<div class="small">⚠ order #${acted(a).control_id} (${describeOrder(acted(a).order)}) was done on ${fmt(acted(a).at)}, but the twin still sees the problem</div>` : "";
+    return card(a, again + (order ? `<button data-alert="${a.id}" type="button">${acted(a) ? "Do it again" : "Do it"}: ${describeOrder(order)}</button>` : ""));
+  }).join("")).join("") : "<p class='note'>Nothing needs attention. 🌱</p>");
+  // 2. actioned: the order went out; waiting for the twin to see it fixed
+  if (actioned.length) {
+    h += `<h4>Actioned · ${actioned.length} <span class="muted small">— order sent, waiting for the twin to see it fixed</span></h4>` + actioned.map((a) => {
+      const act = a.detail.actioned;
+      const st = act.order_status || "sent";
+      return card(a, `<div class="small">✓ ${describeOrder(act.order)} · order #${act.control_id} <span class="badge ${st === "done" ? "ok" : st === "cancelled" ? "nodata" : "stale"}">${st === "active" ? "pending" : st}</span> · sent ${fmt(act.at)}</div>`);
+    }).join("");
+  }
+  // 3. recently resolved (on request)
+  if ($("alerts-resolved").checked) h += `<h4>Recently resolved · ${resolved.length}</h4>` + (resolved.map((a) => card(a, (a.detail || {}).actioned ? `<div class="small muted">after order #${a.detail.actioned.control_id}</div>` : "")).join("") || "<p class='note'>None in the last few days.</p>");
+  $("alerts").innerHTML = h;
+  $("alerts").querySelectorAll("[data-alert]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true; b.textContent = "sending…";
+    const r = await fetch(`/api/twin/alerts/${b.dataset.alert}/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) { alert((await r.json()).detail || "couldn't send the order"); b.disabled = false; b.textContent = "Do it"; return; }
+    renderAlerts(); // it moves to "Actioned"
+  }));
+}
+$("alerts-resolved").addEventListener("change", renderAlerts);
+
+async function renderStores() {
+  const d = await (await fetch("/api/stores")).json();
+  const num = (v, dp = 0) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dp }));
+  const inputs = d.inputs.map((s2) => {
+    const low = s2.reorder_level != null && s2.on_hand < s2.reorder_level;
+    const need = s2.next_need ? `${num(s2.next_need.kg)} by ${new Date(s2.next_need.on).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}` : "";
+    return `<tr><td>${s2.name}<div class="muted small">${s2.category.replaceAll("_", " ")}</div></td><td class="v">${num(s2.on_hand, 1)} ${s2.unit}${low ? ' <span class="badge nodata">low</span>' : ""}</td><td class="v">${s2.days_of_cover != null ? num(s2.days_of_cover) + " d" : "—"}</td><td class="v">${need}</td></tr>`;
+  }).join("");
+  const produce = d.produce.length ? d.produce.map((p) => `<tr><td>${p.product}</td><td>${p.stage}</td><td class="v">${p.lots}</td><td class="v">${num(p.fresh_kg)} kg</td><td class="v">${p.dry_kg ? num(p.dry_kg) + " kg" : "—"}</td><td class="v">${p.days_in_stage ?? "—"} d</td></tr>`).join("") : "<tr><td colspan='6' class='muted'>Nothing in stock or in process.</td></tr>";
+  $("stores").innerHTML = `<h4>Produce · by stage</h4><table class="score"><tr><th>Product</th><th>Stage</th><th>Lots</th><th>Fresh</th><th>Dry</th><th>Oldest</th></tr>${produce}</table>
+    <h4>Inputs · ${d.day}</h4><table class="score"><tr><th>Item</th><th>On hand</th><th>Cover</th><th>Next need</th></tr>${inputs}</table>`;
+}
+
+async function renderDiagnosisScore() {
+  const d = await (await fetch("/api/twin/diagnosis")).json();
+  if (!d.available) { $("diag-score").innerHTML = "<p class='note'>No answer key yet.</p>"; return; }
+  const names = { stuck: "stuck sensor", drift: "drifting sensor", clogged: "clogged rain gauge", spike: "spike", brownout: "battery / brownout", radio: "radio fault (12 h+)" };
+  const rows = Object.entries(d.faults).map(([k, v]) => `<tr><td>${names[k] || k}</td><td class="v">${v.episodes}</td><td class="v"><span class="badge ${v.caught === v.episodes ? "ok" : v.caught ? "stale" : "nodata"}">${v.caught}</span></td><td class="v">${v.median_delay_h ?? "—"} h</td></tr>`).join("");
+  $("diag-score").innerHTML = rows ? `<table class="score"><tr><th>Fault</th><th>Episodes</th><th>Caught</th><th>Median delay</th></tr>${rows}</table><p class="note">Alerts with no fault behind them: <b>${d.alerts_without_a_fault}</b> · network / data outages: <b>${d.network_outages}</b> (most stations silent at once).</p>` : "<p class='note'>No sensor faults in the answer key yet — try Nature → Break a sensor.</p>";
+}
+
+// station panels: the twin's diagnosis for this station and its sensors
+function stationAlertsHtml(code) {
+  const mine = (twin.alerts || []).filter((a) => !a.resolved_at && (a.entity === `station:${code}` || a.entity.startsWith(`sensor:${code}-`)));
+  if (!mine.length) return `<h4>Twin diagnosis</h4><p class="note">No faults found.</p>`;
+  return `<h4>Twin diagnosis</h4>` + mine.map((a) => `<div class="ctl"><span class="badge ${SEV[a.severity]}">${a.severity}</span> <b>${a.title}</b>${a.quarantine ? ' <span class="tag">quarantined: not used by the twin</span>' : ""}<div class="small">${a.evidence}</div></div>`).join("");
+}

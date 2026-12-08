@@ -125,11 +125,26 @@ def plan_mod(p: dict) -> WeatherMod:
     raise ValueError(f"unknown weather plan entry {what!r}")
 
 
-NATURE_KINDS = {"weather_sliders", "scenario", "climate_shift", "weather_plan", "outbreak"}
+NATURE_KINDS = {
+    "weather_sliders",
+    "scenario",
+    "climate_shift",
+    "weather_plan",
+    "outbreak",
+    "sensor_fault",  # M5: break a sensor or station on purpose (the live feed applies it)
+}
 # Orders that shape a whole day (irrigating, picking crews) run from the start of their
 # day; the rest (sprays, servicing, hive work, replanting...) at the next simulated hour.
 DAY_ORDERS = {"irrigate", "pick"}
-ORDERS = DAY_ORDERS | {"spray", "service", "hive", "replant", "fertilize", "soil_test"}
+ORDERS = DAY_ORDERS | {
+    "spray",
+    "service",
+    "hive",
+    "replant",
+    "fertilize",
+    "soil_test",
+    "sensor_service",  # M5: a technician cleans / recalibrates / replaces / re-batteries
+}
 MANAGE_KINDS = {"policy", "order", "fertilizer_plan"}
 
 

@@ -127,6 +127,8 @@ def write_truth(estate: Estate, store: TruthStore, end: date) -> None:
         ("picking_register", estate.crop_records.register, "day"),
         ("hive_inspections", estate.hive_inspections.records, "day"),
         ("weather_register", estate.crop_records.weather, "day"),
+        ("produce_lots", estate.produce.rows(), "day"),
+        ("hive_feedings", getattr(estate.bees, "feedings", []) if estate.bees else [], "day"),
         *livestock_logs,
     ):
         if log:
@@ -156,9 +158,11 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         write_crop_records,
         write_entity_states,
         write_events,
+        write_hive_feedings,
         write_hive_inspections,
         write_livestock,
         write_machines,
+        write_produce,
         write_soil_tests,
     )
 
@@ -180,6 +184,8 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         # (the diary and counts go back to the spin-up: this season's blossom and crop count)
         counts |= write_crop_records(session, estate.crop_records, lambda d: True)
         counts |= write_hive_inspections(session, estate.hive_inspections, lambda d: True)
+        counts |= write_produce(session, estate.produce)
+        counts |= write_hive_feedings(session, estate.bees, lambda d: d >= EVENTS_START)
         set_estate_clock(session, datetime.combine(end, time(0, 0), tzinfo=IST_ZONE))
         session.commit()
     return counts

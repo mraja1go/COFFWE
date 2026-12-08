@@ -104,7 +104,13 @@ def reconcile_day(c: psycopg.Connection, day: date) -> dict[str, int]:
         status, why = _check_order(c, day, o, rain)
         if status is None:
             continue
-        entity = f"block:{o['block']}" if o.get("block") else f"asset:{o.get('asset', '?')}"
+        entity = (
+            f"block:{o['block']}"
+            if o.get("block")
+            else f"hive:{o['hive']}"
+            if o.get("hive")
+            else f"asset:{o.get('asset', '?')}"
+        )
         c.execute(
             "INSERT INTO twin_events (time, entity, kind, amount, unit, status, detail)"
             " VALUES (%s, %s, 'order check', NULL, NULL, %s, %s)",
@@ -211,6 +217,15 @@ def _check_order(c, day, o, rain) -> tuple[str | None, dict]:
         if kg:
             return "matched", {"note": f"{float(kg):.0f} kg picked in {block}"}
         return "not done", {"note": f"no picking registered in {block}"}
+    if action == "hive" and o.get("do") == "feed":
+        fed = c.execute(
+            "SELECT sum(x.sugar_kg) FROM hive_feedings x JOIN hives h ON h.id = x.hive_id"
+            " WHERE h.code = %s AND x.fed_on BETWEEN %s AND %s",
+            (o.get("hive"), day, day + timedelta(days=1)),
+        ).fetchone()[0]
+        if fed:
+            return "matched", {"note": f"{float(fed):g} kg of sugar in the feeding log"}
+        return "not done", {"note": "no feeding in the beekeeper's log"}
     if action == "soil_test":
         n = c.execute(
             "SELECT count(*) FROM soil_tests t JOIN blocks b ON b.id = t.block_id"

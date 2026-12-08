@@ -154,6 +154,7 @@ class LiveEstate:
             s.estate.step_hour()
             hours += 1
             if s.feed is not None:
+                s.feed.sync_faults(s.estate)  # injected faults and technicians' repairs
                 s.feed.add_hour(*hour_truth(s.estate))
                 s.feed.add_tracks(s.estate)
         if s.feed is not None:
@@ -202,6 +203,8 @@ class LiveEstate:
                 if name not in SCENARIOS:
                     raise ValueError(f"unknown scenario {name!r}")
                 end = end or start + timedelta(days=SCENARIOS[name][2])
+            if kind == "sensor_fault":
+                params = validate_sensor_fault(params)
             if kind == "outbreak" and params.get("pest") not in OUTBREAKS:
                 raise ValueError(f"unknown pest or disease {params.get('pest')!r}")
             if kind == "policy":
@@ -419,6 +422,41 @@ def validate_calendar(entries: list[dict]) -> list[dict]:
     return out
 
 
+def validate_sensor_fault(p: dict) -> dict:
+    """{fault: stuck|drift|clog|battery|radio, station, sensor (for sensor faults), rate}."""
+    from coffwe.estate_data import STATIONS
+    from coffwe.feed.live_devices import INJECTABLE
+    from coffwe.feed.truth import all_sensors
+
+    fault = p.get("fault")
+    if fault not in INJECTABLE:
+        raise ValueError(f"unknown sensor fault {fault!r}; one of {list(INJECTABLE)}")
+    if p.get("station") not in {s.code for s in STATIONS}:
+        raise ValueError(f"unknown station {p.get('station')!r}")
+    out = {"fault": fault, "station": p["station"]}
+    if fault in ("stuck", "drift", "clog"):
+        sensors = {s.code: s for s in all_sensors() if s.station_code == p["station"]}
+        sensor = p.get("sensor")
+        if fault == "clog":
+            sensor = sensor or next((c for c in sensors if c.endswith("-rainfall")), None)
+        if sensor not in sensors:
+            raise ValueError(f"no sensor {sensor!r} on {p['station']}")
+        if fault == "clog" and not sensor.endswith("-rainfall"):
+            raise ValueError("only a rain gauge can clog")
+        if fault in ("stuck", "drift") and sensors[sensor].measurement in (
+            "rainfall",
+            "rain_detected",
+            "motion_events",
+        ):
+            raise ValueError(f"{sensor} counts events; it can't {fault}")
+        out["sensor"] = sensor
+    if fault == "drift":
+        out["rate"] = float(p.get("rate", 0.0))
+        if out["rate"] == 0:
+            raise ValueError("a drift needs a rate per day, e.g. 0.01 for a soil probe")
+    return out
+
+
 def validate_order(p: dict) -> None:
     from coffwe.estate_data import ASSETS, BLOCKS, hive_specs
 
@@ -430,6 +468,14 @@ def validate_order(p: dict) -> None:
         and "block" not in p
     ):
         raise ValueError(f"order {p['action']!r} needs a block")
+    if p.get("action") == "sensor_service":
+        from coffwe.estate_data import STATIONS
+        from coffwe.feed.live_devices import JOBS
+
+        if p.get("station") not in {s.code for s in STATIONS}:
+            raise ValueError(f"unknown station {p.get('station')!r}")
+        if p.get("job") not in JOBS:
+            raise ValueError(f"unknown sensor job {p.get('job')!r}; one of {list(JOBS)}")
     if p.get("action") == "service" and p.get("asset") not in {a.code for a in ASSETS}:
         raise ValueError(f"unknown machine {p.get('asset')!r}")
     if p.get("action") == "hive" and p.get("hive") not in {h.code for h in hive_specs()}:

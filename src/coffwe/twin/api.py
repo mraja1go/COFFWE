@@ -254,6 +254,34 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         truth = await asyncio.to_thread(live.truth_snapshot)
         return {"available": True, "as_of": now.isoformat()} | score(est, truth)
 
+    @app.get("/api/twin/alerts")
+    async def twin_alerts():
+        """Open alerts (sensors, stations, blocks, cows, hives, machines, stores) and the
+        ones resolved in the last few days."""
+        from coffwe.twin.views import alerts
+
+        now = await asyncio.to_thread(service.estate_now)
+        return {"as_of": now.isoformat(), "alerts": await asyncio.to_thread(alerts, db_url, now)}
+
+    @app.get("/api/stores")
+    async def stores_view():
+        """Inputs on hand (with days of cover and the next requirement) and produce by stage."""
+        from coffwe.twin.views import stores
+
+        now = await asyncio.to_thread(service.estate_now)
+        return await asyncio.to_thread(stores, db_url, now)
+
+    @app.get("/api/twin/diagnosis")
+    async def diagnosis_score():
+        """The twin's sensor and station alerts graded against the live answer key."""
+        from pathlib import Path
+
+        from coffwe.twin.views import diagnosis_score as score
+
+        now = await asyncio.to_thread(service.estate_now)
+        labels = Path(__file__).resolve().parents[3] / "data" / "live" / "labels"
+        return await asyncio.to_thread(score, db_url, labels, now)
+
     @app.get("/api/advisor")
     async def advisor():
         """Recommended actions from what the estate knows, as of today (twin side)."""
@@ -278,6 +306,18 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
                 body.get("days"),
                 body.get("note", ""),
             )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/twin/alerts/{aid}/action")
+    async def act_on_alert(aid: int, body: dict | None = None):
+        """'Do it' on an alert: send its suggested order (or the one given) and mark the
+        alert actioned, so it leaves the 'needs attention' list."""
+        need_live()
+        from coffwe.twin.views import act_on_alert as act
+
+        try:
+            return await asyncio.to_thread(act, db_url, live, aid, (body or {}).get("order"))
         except (KeyError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 

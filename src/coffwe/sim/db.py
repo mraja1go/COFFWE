@@ -473,6 +473,94 @@ def write_hive_inspections(session: Session, inspections, wanted) -> dict[str, i
     return {"hive_inspections": len(rows)}
 
 
+def write_sensor_jobs(session: Session, jobs: list[dict], day: date) -> dict[str, int]:
+    """The technician's visits on `day` into the sensor maintenance log."""
+    from coffwe.db.models import Sensor, SensorServiceLog, SensorStation
+    from coffwe.sim.estate import IST_ZONE
+
+    todays = [j for j in jobs if j["at"].astimezone(IST_ZONE).date() == day]
+    if not todays:
+        return {}
+    stations = dict(session.execute(select(SensorStation.code, SensorStation.id)).all())
+    sensors = dict(session.execute(select(Sensor.code, Sensor.id)).all())
+    session.execute(
+        insert(SensorServiceLog),
+        [
+            {
+                "serviced_at": j["at"],
+                "station_id": stations[j["station"]],
+                "sensor_id": sensors.get(j.get("sensor")),
+                "job": j["job"],
+                "notes": j.get("note"),
+            }
+            for j in todays
+        ],
+    )
+    return {"sensor_service_log": len(todays)}
+
+
+def write_produce(session: Session, produce, wanted=None) -> dict[str, int]:
+    """Pepper, areca and honey lots: new ones inserted, the rest brought up to date."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from coffwe.db.models import ProduceLot
+
+    if produce is None:
+        return {}
+    rows = [
+        {
+            k: r[k]
+            for k in (
+                "code",
+                "product",
+                "source",
+                "fresh_kg",
+                "dry_kg",
+                "stage",
+                "stage_since",
+                "site",
+                "dispatched_on",
+            )
+        }
+        | {"harvested_on": r["day"]}
+        for r in produce.rows()
+        if wanted is None or wanted(r)
+    ]
+    if rows:
+        stmt = pg_insert(ProduceLot).values(rows)
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["code"],
+                set_={
+                    c: stmt.excluded[c]
+                    for c in ("dry_kg", "stage", "stage_since", "site", "dispatched_on")
+                },
+            )
+        )
+    return {"produce_lots": len(rows)}
+
+
+def write_hive_feedings(session: Session, bees, wanted) -> dict[str, int]:
+    """The beekeeper's feeding log (sugar syrup, from your orders or the policy)."""
+    from coffwe.db.models import Hive, HiveFeeding
+
+    feedings = getattr(bees, "feedings", None) or [] if bees is not None else []
+    hives = dict(session.execute(select(Hive.code, Hive.id)).all())
+    rows = [
+        {
+            "fed_on": f["day"],
+            "hive_id": hives[f["hive_code"]],
+            "sugar_kg": f["sugar_kg"],
+            "reason": f.get("reason"),
+        }
+        for f in feedings
+        if wanted(f["day"]) and f["hive_code"] in hives
+    ]
+    if rows:
+        session.execute(insert(HiveFeeding), rows)
+    return {"hive_feedings": len(rows)}
+
+
 # --- the live estate: one finished day at a time -----------------------------------------
 
 
@@ -522,6 +610,14 @@ class LiveWriter:
         )
         counts |= write_hive_inspections(
             session, getattr(estate, "hive_inspections", None), lambda d: d == day
+        )
+        counts |= write_sensor_jobs(session, getattr(estate, "sensor_jobs", None) or [], day)
+        counts |= write_hive_feedings(session, estate.bees, lambda d: d == day)
+        # lots harvested today, or that moved on today (dried, stored, dispatched)
+        counts |= write_produce(
+            session,
+            getattr(estate, "produce", None),
+            lambda r: r["day"] == day or r["stage_since"] == day,
         )
         raw = session.connection().connection.driver_connection
         with raw.cursor() as cur:

@@ -99,6 +99,54 @@ class LiveFeed:
         self.stats = {"scheduled": 0, "queued": 0, "published": 0, "tracks": 0}
         self.track_rng = stream(seed, "live-trackers")
 
+    def sync_faults(self, estate) -> None:
+        """Bring the devices in line with the estate's control book: start the sensor
+        faults you've injected, stop the ones you've cancelled or that have ended, and
+        carry out the technicians' jobs from the maintenance log (a repair also ends the
+        injected fault it fixes)."""
+        book = estate.controls
+        if book is None:
+            return
+        applied = self.__dict__.setdefault("faults_on", {})  # control id -> params
+        now = estate.now
+        for c in book.controls:
+            if c.kind != "sensor_fault":
+                continue
+            active = c.active_at(now)
+            if active and c.id not in applied:
+                p = c.params
+                self.devices.inject(p["fault"], p["station"], p.get("sensor"), p.get("rate", 0.0))
+                applied[c.id] = p
+            elif not active and c.id in applied:
+                p = applied.pop(c.id)
+                self.devices.inject(p["fault"], p["station"], p.get("sensor"), on=False)
+        jobs = getattr(estate, "sensor_jobs", None) or []
+        done = self.__dict__.setdefault("jobs_done", 0)
+        for job in jobs[done:]:
+            self.status += [
+                (now, st, state)
+                for st, state in self.devices.repair(job["job"], job["station"], job.get("sensor"))
+            ]
+            for cid, p in list(applied.items()):  # the fault this job fixes is over
+                fixes = {
+                    "clean": {"clog"},
+                    "recalibrate": {"drift"},
+                    "battery": {"battery"},
+                    "radio": {"radio"},
+                    "replace": {"stuck", "drift", "clog"},
+                }[job["job"]]
+                same = p["station"] == job["station"] and (
+                    job.get("sensor") in (None, p.get("sensor"))
+                )
+                if same and p["fault"] in fixes:
+                    applied.pop(cid)
+                    c = book.get(cid)
+                    if c.status == "active":
+                        c.status, c.end = "done", max(now, c.start)
+                        c.result = {"repaired": job["job"], "at": now.isoformat()}
+                        book.unlogged.append(c)
+        self.jobs_done = len(jobs)
+
     def add_hour(self, ts: datetime, truth: dict[str, float], mast: dict[str, float]) -> None:
         """Hour `ts` has been simulated: emit the readings of the hour before it."""
         if self.prev is not None:
