@@ -228,3 +228,8 @@ table.score td { padding: 4px 2px; border-bottom: 1px solid #f0f0f0; }
 .badge.nodata { background: #d64545; color: #fff; }
 
 h4 .small, h4 .muted { text-transform: none; letter-spacing: 0; }
+
+/* M7: what-if */
+.tablewrap { overflow-x: auto; }
+.wi-plan .row { flex-wrap: wrap; gap: 6px; }
+#wi-result td.v { white-space: nowrap; }

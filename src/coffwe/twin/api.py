@@ -287,6 +287,61 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         now = await asyncio.to_thread(service.estate_now)
         return await asyncio.to_thread(forecast_score, db_url, now, min(max(days, 7), 365))
 
+    # --- M7: what-if --------------------------------------------------------------------
+
+    @app.get("/api/whatif")
+    async def whatif_list():
+        from coffwe.whatif import jobs
+
+        return {"runs": await asyncio.to_thread(jobs.runs, db_url)}
+
+    @app.post("/api/whatif")
+    async def whatif_start(body: dict):
+        """Try plans on copies of the estate: {plans: {name: [items]}, horizon, members}."""
+        from coffwe.whatif import jobs
+
+        need_live()
+        try:
+            rid = await asyncio.to_thread(jobs.start, db_url, live, body)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"id": rid}
+
+    @app.get("/api/whatif/prices")
+    async def whatif_prices():
+        from coffwe.whatif import jobs
+
+        return {"prices": await asyncio.to_thread(jobs.prices, db_url)}
+
+    @app.put("/api/whatif/prices")
+    async def whatif_set_prices(body: dict):
+        from coffwe.whatif import jobs
+
+        try:
+            return {"prices": await asyncio.to_thread(jobs.set_prices, db_url, body)}
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/whatif/{rid}")
+    async def whatif_get(rid: int):
+        from coffwe.whatif import jobs
+
+        r = await asyncio.to_thread(jobs.get, db_url, rid)
+        if r is None:
+            raise HTTPException(404, "no such what-if")
+        return r
+
+    @app.post("/api/whatif/{rid}/apply")
+    async def whatif_apply(rid: int, body: dict):
+        """Put one plan's changes on the live estate."""
+        from coffwe.whatif import jobs
+
+        need_live()
+        try:
+            return {"added": await asyncio.to_thread(jobs.apply, db_url, live, rid, body["plan"])}
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/api/twin/diagnosis")
     async def diagnosis_score():
         """The twin's sensor and station alerts graded against the live answer key."""

@@ -1246,7 +1246,7 @@ const opt = (v, t = v) => `<option value="${v}">${t}</option>`;
 function showTab(name) {
   document.querySelectorAll("#manage .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll("#manage .tab").forEach((t) => { t.hidden = t.id !== `tab-${name}`; });
-  ({ advisor: loadAdvice, policies: loadPolicies, fertilizer: loadFertilizer, orders: orderFields, mlog: loadManageLog })[name]();
+  ({ advisor: loadAdvice, policies: loadPolicies, fertilizer: loadFertilizer, orders: orderFields, whatif: loadWhatIf, mlog: loadManageLog })[name]();
 }
 document.querySelectorAll("#manage .tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 $("open-manage").addEventListener("click", async () => {
@@ -2005,4 +2005,184 @@ async function renderBoard() {
   const f = (v, u) => (v == null ? "—" : u === "probability" ? Number(v).toFixed(3) : Number(v).toFixed(u === "m³/m³" ? 4 : u === "kg" ? 0 : 2));
   $("board").innerHTML = `<table class="score"><tr><th>Forecast</th><th>Score</th><th>vs answer key</th><th>vs estate records</th><th>District forecast</th></tr>` + d.models.map((m) => `<tr><td>${m.name}<div class="muted small">${m.unit}</div></td><td>${m.metric}</td><td class="v">${f(m.vs_truth, m.unit)}<div class="muted small">${m.graded_truth} graded${m.events_truth != null ? ` · ${m.events_truth} happened` : ""}</div></td><td class="v">${f(m.vs_records, m.unit)}<div class="muted small">${m.graded_records} graded</div></td><td class="v">${m.district_vs_truth != null ? f(m.district_vs_truth, m.unit) : ""}</td></tr>`).join("") + `</table>
     <p class="note">MAE: average miss in the forecast's units. Brier: for chances, 0 is perfect, 0.25 is a coin toss. The gap between the two columns is what the estate's records hide: a picking register counts what was picked, not what ripened; probes carry their bias.</p>`;
+}
+
+
+// --- M7: what-if --------------------------------------------------------------------------
+
+const WI = { plans: [], policies: null, run: null, timer: null };
+const WI_SCEN = { drought: "drought (no rain, hot)", failed_monsoon: "failed monsoon (a third of the rain)", heavy_monsoon: "heavy monsoon (2.5x rain)",
+  heat_wave: "heat wave (+5 °C)", harvest_rain: "rain at harvest", storm: "storm", cloudburst: "cloudburst (150 mm)" };
+const WI_PESTS = { rust: "leaf rust", borer: "berry borer", stem_borer: "white stem borer", quick_wilt: "quick wilt (pepper)", koleroga: "koleroga (areca)", drying_mould: "mould on the drying yard" };
+const WI_KPI = [
+  ["Harvest & losses", [["cherry_picked_kg", "coffee cherry picked", "kg", 0], ["cherry_fallen_kg", "cherry fallen (lost)", "kg", 0], ["borer_loss_kg", "lost to the borer", "kg", 0],
+    ["pepper_dry_kg", "pepper (dry)", "kg", 0], ["areca_dry_kg", "areca (dry)", "kg", 0], ["honey_kg", "honey", "kg", 1], ["milk_l", "milk", "L", 0]]],
+  ["Costs & resources", [["water_pumped_m3", "water pumped", "m³", 0], ["reservoir_end_m3", "reservoir at the end", "m³", 0], ["irrigation_mm", "irrigation given", "mm", 0],
+    ["fertilizer_kg", "fertilizer used", "kg", 0], ["biocontrol_kg", "sprays used", "kg", 1], ["diesel_l", "diesel", "L", 0], ["labour_days", "labour", "worker-days", 0]]],
+  ["Risks", [["stress_block_days", "drought-stressed block-days", "", 0], ["peak_rust", "peak rust (share of leaves)", "", 3], ["peak_borer", "peak borer (share of berries)", "", 3],
+    ["machine_down_days", "machine-days broken down", "", 0], ["hive_low_days", "hive-days nearly out of stores", "", 0]]],
+  ["Money", [["revenue_rs", "revenue", "₹", 0], ["costs_rs", "costs", "₹", 0], ["profit_rs", "profit", "₹", 0], ["lost_crop_rs", "value of the crop lost", "₹", 0]]],
+];
+const WI_BETTER_LOW = new Set(["cherry_fallen_kg", "borer_loss_kg", "water_pumped_m3", "irrigation_mm", "fertilizer_kg", "biocontrol_kg", "diesel_l", "labour_days",
+  "stress_block_days", "peak_rust", "peak_borer", "machine_down_days", "hive_low_days", "costs_rs", "lost_crop_rs"]);
+
+async function loadWhatIf() {
+  if (!WI.policies) WI.policies = (await (await fetch("/api/estate/policies")).json()).groups.flatMap((g) => g.items);
+  if (!WI.plans.length) WI.plans.push({ name: "plan A", items: [] });
+  drawPlans();
+  loadWhatIfRuns();
+  loadPrices();
+}
+function wiItemForm(it) {
+  const blocks = (k) => `<select data-k="${k}">${BLOCK_CODES.map((b) => opt(b)).join("")}</select>`;
+  const p = it.params || {};
+  const when = `<span class="muted small">starting in</span> <input data-f="offset_days" type="number" min="0" max="300" value="${it.offset_days || 0}" style="width:4em"> <span class="muted small">days</span>`;
+  if (it.type === "rule") return `<select data-f="key">${WI.policies.map((x) => `<option value="${x.key}" ${x.key === p.key ? "selected" : ""}>${x.label}</option>`).join("")}</select> = <input data-f="value" value="${p.value ?? ""}" style="width:9em" placeholder="new value"> <span class="muted small wi-cur"></span>`;
+  if (it.type === "fert") return `fertilizer calendar × <input data-f="factor" type="number" step="0.1" min="0" max="3" value="${p.factor ?? 0.5}" style="width:4em"> <span class="muted small">(1 = as now)</span>`;
+  if (it.type === "order") return `<select data-f="action">${["irrigate", "spray", "pick", "fertilize"].map((a) => `<option ${a === p.action ? "selected" : ""}>${a}</option>`).join("")}</select> ${blocks("block")} <input data-f="amount" type="number" value="${p.amount ?? 25}" style="width:4em"> <span class="muted small">(mm / pickers / kg per ha)</span> ${when}`;
+  if (it.type === "nature") return `<select data-f="name">${Object.entries(WI_SCEN).map(([k, v]) => `<option value="${k}" ${k === p.name ? "selected" : ""}>${v}</option>`).join("")}</select> for <input data-f="days" type="number" min="1" max="120" value="${it.days || 30}" style="width:4em"> days, ${when}`;
+  if (it.type === "pest") return `outbreak of <select data-f="pest">${Object.entries(WI_PESTS).map(([k, v]) => `<option value="${k}" ${k === p.pest ? "selected" : ""}>${v}</option>`).join("")}</select> in ${blocks("block")} ${when}`;
+  return "";
+}
+function drawPlans() {
+  $("wi-plans").innerHTML = WI.plans.map((pl, i) => `<div class="ctl wi-plan" data-i="${i}">
+    <div class="row"><input class="wi-name" value="${pl.name}" style="width:12em"> <span class="muted small">vs carry on</span>
+      ${WI.plans.length > 1 ? `<button class="wi-del-plan" type="button">remove plan</button>` : ""}</div>
+    ${pl.items.map((it, j) => `<div class="row wi-item" data-j="${j}">${wiItemForm(it)} <button class="wi-del" type="button">✕</button></div>`).join("") || "<p class='note'>No changes yet: add one below.</p>"}
+    <div class="row"><select class="wi-type"><option value="rule">a standing rule</option><option value="fert">the fertilizer calendar</option><option value="order">a one-off order</option>
+      <option value="nature">stress test: weather</option><option value="pest">stress test: an outbreak</option></select> <button class="wi-add" type="button">+ add</button></div></div>`).join("");
+  document.querySelectorAll(".wi-plan").forEach((box) => {
+    const pl = WI.plans[box.dataset.i];
+    box.querySelector(".wi-name").addEventListener("change", (e) => { pl.name = e.target.value; });
+    box.querySelector(".wi-add").addEventListener("click", () => { readPlans(); pl.items.push({ type: box.querySelector(".wi-type").value, params: {} }); drawPlans(); });
+    box.querySelector(".wi-del-plan")?.addEventListener("click", () => { readPlans(); WI.plans.splice(box.dataset.i, 1); drawPlans(); });
+    box.querySelectorAll(".wi-item").forEach((row) => {
+      row.querySelector(".wi-del").addEventListener("click", () => { readPlans(); pl.items.splice(row.dataset.j, 1); drawPlans(); });
+      const key = row.querySelector('[data-f="key"]');
+      if (key) {
+        const show = () => { const x = WI.policies.find((q) => q.key === key.value); row.querySelector(".wi-cur").textContent = `now: ${JSON.stringify(x.current)} · ${x.help}`; };
+        key.addEventListener("change", show); show();
+      }
+    });
+  });
+}
+function readPlans() { // the form's current values back into WI.plans
+  document.querySelectorAll(".wi-plan").forEach((box) => {
+    const pl = WI.plans[box.dataset.i];
+    pl.name = box.querySelector(".wi-name").value;
+    box.querySelectorAll(".wi-item").forEach((row) => {
+      const it = pl.items[row.dataset.j], v = (f) => row.querySelector(`[data-f="${f}"],[data-k="${f}"]`)?.value;
+      it.params = {};
+      for (const f of row.querySelectorAll("[data-f],[data-k]")) it.params[f.dataset.f || f.dataset.k] = f.value;
+      it.offset_days = Number(v("offset_days") || 0);
+      if (it.type === "nature") it.days = Number(v("days") || 30);
+    });
+  });
+}
+function parseValue(s) { // a rule's value: a number, true/false, a list, empty = none, or text
+  s = String(s).trim();
+  if (s === "") return null;
+  try { return JSON.parse(s); } catch { return s; }
+}
+function planSpec() {
+  readPlans();
+  const plans = {};
+  for (const pl of WI.plans) {
+    plans[pl.name] = pl.items.map((it) => {
+      const p = it.params, off = it.offset_days || 0;
+      if (it.type === "rule") return { kind: "policy", params: { [p.key]: parseValue(p.value) } };
+      if (it.type === "fert") return { kind: "fertilizer_scale", params: { factor: Number(p.factor) } };
+      if (it.type === "order") {
+        const a = p.action, n = Number(p.amount);
+        const params = { action: a, block: p.block, ...(a === "irrigate" ? { mm: n } : a === "pick" ? { pickers: n } : a === "fertilize" ? { product: "VERMICOMPOST", kg_per_ha: n } : { product: "bordeaux" }) };
+        return { kind: "order", params, offset_days: off };
+      }
+      if (it.type === "nature") return { kind: "scenario", params: { name: p.name }, offset_days: off, days: it.days };
+      if (it.type === "pest") return { kind: "outbreak", params: { pest: p.pest, block: p.block }, offset_days: off };
+      return null;
+    }).filter(Boolean);
+  }
+  return { plans, horizon: $("wi-horizon").value, members: Number($("wi-members").value) };
+}
+$("wi-add-plan").addEventListener("click", () => { readPlans(); WI.plans.push({ name: `plan ${"ABC"[WI.plans.length] || WI.plans.length + 1}`, items: [] }); drawPlans(); });
+$("wi-run").addEventListener("click", async () => {
+  const r = await fetch("/api/whatif", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(planSpec()) });
+  const d = await r.json();
+  if (!r.ok) { $("wi-status").innerHTML = `<p class="note">⚠ ${d.detail}</p>`; return; }
+  followRun(d.id);
+});
+function followRun(id) {
+  clearInterval(WI.timer);
+  const tick = async () => {
+    const d = await (await fetch(`/api/whatif/${id}`)).json();
+    WI.run = d;
+    if (d.status === "running") { $("wi-status").innerHTML = `<p class="note">Running what-if #${id}… ${Math.round(100 * d.progress)}% <progress value="${d.progress}" max="1"></progress></p>`; return; }
+    clearInterval(WI.timer);
+    $("wi-status").innerHTML = d.status === "failed" ? `<p class="note">⚠ what-if #${id} failed: <code>${(d.error || "").split("\n")[0]}</code></p>` : "";
+    if (d.status === "done") drawResult(d);
+    loadWhatIfRuns();
+  };
+  tick(); WI.timer = setInterval(tick, 2000);
+}
+function wiNum(v, dp, u) {
+  if (v == null || Number.isNaN(v)) return "—";
+  const x = Number(v), s = Math.abs(x) >= 1e5 && u === "₹" ? `${(x / 1e5).toFixed(2)} lakh` : x.toLocaleString("en-IN", { maximumFractionDigits: dp, minimumFractionDigits: dp });
+  return u === "₹" ? `₹ ${s}` : s;
+}
+function drawResult(d) {
+  const r = d.result, plans = Object.keys(r.plans), starts = r.starts;
+  const head = `<p class="muted small">What-if #${d.id}: forked at ${new Date(r.fork_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })}, ${r.horizon_days} days ahead, ${r.members} weathers. Each cell: median <span class="muted">(10–90% of weathers)</span>; under a plan: the change against carrying on, and in how many weathers it's better.</p>`;
+  // the verdict, in a line per plan
+  let verdict = "";
+  for (const p of plans.filter((x) => x !== "carry on")) {
+    const say = starts.map((s) => {
+      const v = r.plans[p][s].vs_carry_on.profit_rs;
+      return `${s}: ${v.median >= 0 ? "+" : "−"}${wiNum(Math.abs(v.median), 0, "₹")} profit, better in ${Math.round(v.ahead * r.members)} of ${r.members} weathers`;
+    }).join(" · ");
+    const items = d.spec.plans[p].filter((it) => !["scenario", "weather_sliders", "climate_shift", "weather_plan", "outbreak"].includes(it.kind)).length;
+    verdict += `<div class="ctl"><b>${p}</b> — ${say}${items ? ` <button class="wi-apply" data-plan="${p}" type="button">Apply this plan to the estate</button>` : ""}</div>`;
+  }
+  let t = "";
+  for (const [group, rows] of WI_KPI) {
+    t += `<tr><th colspan="${1 + plans.length * starts.length}">${group}</th></tr>`;
+    for (const [k, label, u, dp] of rows) {
+      t += `<tr><td>${label}${u && u !== "₹" ? ` <span class="muted small">${u}</span>` : ""}</td>` + plans.flatMap((p) => starts.map((s) => {
+        const st = r.plans[p][s][k];
+        if (!st) return "<td></td>";
+        let cell = `${wiNum(st.median, dp, u)}<div class="muted small">${wiNum(st.p10, dp, u)} – ${wiNum(st.p90, dp, u)}</div>`;
+        const dv = r.plans[p][s].vs_carry_on?.[k];
+        if (dv && Math.abs(dv.median) > 1e-9) {
+          const good = WI_BETTER_LOW.has(k) ? dv.median < 0 : dv.median > 0;
+          const ahead = WI_BETTER_LOW.has(k) ? 1 - dv.ahead : dv.ahead;
+          cell += `<div class="small"><span class="badge ${good ? "ok" : "nodata"}">${dv.median > 0 ? "+" : "−"}${wiNum(Math.abs(dv.median), dp, u)}</span> <span class="muted">${Math.round(ahead * r.members)}/${r.members}</span></div>`;
+        }
+        return `<td class="v">${cell}</td>`;
+      })).join("") + "</tr>";
+    }
+  }
+  const cols = plans.flatMap((p) => starts.map((s) => `<th>${p}<div class="muted small">${s}</div></th>`)).join("");
+  $("wi-result").innerHTML = head + verdict + `<div class="tablewrap"><table class="score"><tr><th></th>${cols}</tr>${t}</table></div>
+    <p class="note"><b>Mind the horizon:</b> this season's crop was set at blossom, so fertilizer, dry-season watering and stress mostly show in <i>next</i> season's harvest. A what-if that ends before then counts their cost but not their benefit.</p>
+    <p class="note">Truth vs belief: the gap is what the twin's uncertainty about soil water, crop and hives costs the advice. Money uses the price list below; the copies run without the people-level agents (crews planned the batch way), for every plan alike.</p>`;
+  $("wi-result").querySelectorAll(".wi-apply").forEach((b) => b.addEventListener("click", async () => {
+    const res = await fetch(`/api/whatif/${d.id}/apply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: b.dataset.plan }) });
+    const x = await res.json();
+    b.outerHTML = res.ok ? `<span class="badge ok">applied: ${x.added.length} change(s) in the Log</span>` : `<span class="badge nodata">${x.detail}</span>`;
+  }));
+}
+async function loadWhatIfRuns() {
+  const d = await (await fetch("/api/whatif")).json();
+  $("wi-runs").innerHTML = d.runs.length ? d.runs.map((r) => `<div class="ctl"><a href="#" data-run="${r.id}">#${r.id}</a> · ${Object.keys(r.spec.plans).join(", ")} · ${r.spec.horizon_days} d × ${r.spec.members} <span class="badge ${r.status === "done" ? "ok" : r.status === "failed" ? "nodata" : "stale"}">${r.status}</span></div>`).join("") : "<p class='note'>None yet.</p>";
+  $("wi-runs").querySelectorAll("[data-run]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); followRun(Number(a.dataset.run)); }));
+}
+async function loadPrices() {
+  const d = await (await fetch("/api/whatif/prices")).json();
+  $("wi-prices").innerHTML = `<table class="score">${d.prices.map((p) => `<tr><td>${p.label}</td><td class="v">₹ <input data-price="${p.code}" type="number" min="0" step="any" value="${p.rupees}" style="width:6em"> / ${p.unit}${p.rupees !== p.default ? ` <span class="muted small">(default ${p.default})</span>` : ""}</td></tr>`).join("")}</table>
+    <div class="row"><button id="wi-save-prices" type="button">Save prices</button></div><p class="note">Placeholders typical of a Karnataka estate around 2026: edit them to your own. Coffee is valued as dried coffee from the cherry picked (outturn 20% Arabica washed, 42% Robusta natural).</p>`;
+  $("wi-save-prices").addEventListener("click", async () => {
+    const body = {};
+    $("wi-prices").querySelectorAll("[data-price]").forEach((i) => { body[i.dataset.price] = Number(i.value); });
+    const r = await fetch("/api/whatif/prices", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) loadPrices();
+  });
 }

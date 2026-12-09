@@ -76,6 +76,7 @@ uv run python -m coffwe.live run --fresh   # start the estate over
 # 🧠 Twin: estimates scored against the truth, alerts (sensors, stations, blocks, cows, hives,
 #   machines, stores), the stores, and the reconciliation log; Nature -> Break a sensor to test it
 #   Forecasts (the M6 models, every night) and the Scoreboard (forecasts vs what happened)
+# 🧑‍🌾 Manage -> What-if: try a plan on copies of the estate across 20 weathers before applying it
 uv run python -m coffwe.twin run           # the twin's estimators alone (coffwe.live run starts them)
 uv run python -m coffwe.sim fingerprint    # has the simulation's behaviour changed?
 ```

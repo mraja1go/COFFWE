@@ -56,7 +56,11 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 - *M6a* the **data factory** (~30 seasons, several years per seed, with policy variety: no pest management, no irrigation, leaner fertilizer) + the core models: **yield** per block, **rust & borer risk** (threshold crossings 2-4 weeks ahead), **soil-moisture forecast** (1-7 days), a **learned fault detector** head to head with M5's rules -- and **weather**: the simulator publishes an IMD-like **regional forecast** (1-7 days, errors growing with lead time, a hillside bias) and a local model corrects it with the estate's own mast (**Model Output Statistics**). A written **model report**. You review after M6a. **(M6a done 2026-12-09.)**
 - *M6b* the additional forecasts -- **picking load** (ripe cherry per block, weeks ahead), **machine failure risk** (next month), **drying time, herd milk and hive readiness** -- the live twin running the models daily (a **Forecasts** tab, block panels, risk-driven alerts), and a **scoreboard** grading past forecasts against what happened on your estate. **(M6b done 2026-12-09: docs/phase4-m6-report.md.)**
 
-**M7 — What-if.** Fork the twin's current state and try alternatives (your proposed policy change vs the current one) across plausible weather, before applying it to the live estate.
+**M7 — What-if.** Fork the twin's current state and try alternatives (your proposed policy change vs the current one) across plausible weather, before applying it to the live estate. (decided 2026-12-09)
+- Start from **both**: the twin's belief (the live estate copied, then what the twin estimates -- soil water, crop, hive stores -- overwritten with draws from its estimates) and the truth (an exact copy); the gap shows what the twin's uncertainty costs.
+- Try: **standing rules, the fertilizer plan, one-off orders, nature scenarios** (late/weak monsoon, dry spell, outbreaks).
+- Compare: **harvest & losses, costs & resources, risks, money** (an editable price list -> profit per plan).
+- Horizon chosen per run (30 / 90 days / season's end); ~20 plausible weathers (the first week from the corrected forecast, then other years' weather for the same dates). **(M7 done 2026-12-09: Manage -> What-if.)**
 
 **M8 — Expand and validate.** All ten blocks at entity level; end-to-end validation report; phase complete.
 

@@ -198,21 +198,7 @@ class LiveEstate:
             e = self.s.estate
             start = start or e.now
             end = start + timedelta(days=days) if days else None
-            if kind == "scenario":
-                name = params.get("name")
-                if name not in SCENARIOS:
-                    raise ValueError(f"unknown scenario {name!r}")
-                end = end or start + timedelta(days=SCENARIOS[name][2])
-            if kind == "sensor_fault":
-                params = validate_sensor_fault(params)
-            if kind == "outbreak" and params.get("pest") not in OUTBREAKS:
-                raise ValueError(f"unknown pest or disease {params.get('pest')!r}")
-            if kind == "policy":
-                params = validate_policy(params)
-            if kind == "fertilizer_plan":
-                params = {"entries": validate_calendar(params.get("entries", []))}
-            if kind == "order":
-                validate_order(params)
+            params, end = validate_control(kind, params, start, end)
             c = e.controls.add(kind, params, start, end, e.now, note)
             self._log_controls()
             self.save()
@@ -387,6 +373,27 @@ class LiveEstate:
         tmp = self.checkpoint.with_suffix(".tmp")
         tmp.write_bytes(pickle.dumps(self.s, protocol=pickle.HIGHEST_PROTOCOL))
         os.replace(tmp, self.checkpoint)
+
+
+def validate_control(kind: str, params: dict, start: datetime, end: datetime | None):
+    """Check a control before it goes into an estate's book (the live one, or a what-if's
+    copy): returns its cleaned parameters and its end."""
+    if kind == "scenario":
+        name = params.get("name")
+        if name not in SCENARIOS:
+            raise ValueError(f"unknown scenario {name!r}")
+        end = end or start + timedelta(days=SCENARIOS[name][2])
+    if kind == "sensor_fault":
+        params = validate_sensor_fault(params)
+    if kind == "outbreak" and params.get("pest") not in OUTBREAKS:
+        raise ValueError(f"unknown pest or disease {params.get('pest')!r}")
+    if kind == "policy":
+        params = validate_policy(params)
+    if kind == "fertilizer_plan":
+        params = {"entries": validate_calendar(params.get("entries", []))}
+    if kind == "order":
+        validate_order(params)
+    return params, end
 
 
 def real_now() -> datetime:

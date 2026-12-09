@@ -1410,3 +1410,26 @@ class TwinForecast(Base):
     lo: Mapped[float | None]
     hi: Mapped[float | None]
     detail: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class WhatIfRun(Base):
+    """A what-if (M7): plans tried on copies of the estate across plausible weathers."""
+
+    __tablename__ = "whatif_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # estate time
+    spec: Mapped[dict] = mapped_column(JSONB)  # plans, horizon, weathers, starts
+    status: Mapped[str] = mapped_column(String(12))  # running / done / failed
+    progress: Mapped[float] = mapped_column(default=0.0)
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class PriceEntry(Base):
+    """The price list the what-if's money view uses (rupees; editable)."""
+
+    __tablename__ = "price_list"
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    rupees: Mapped[float]

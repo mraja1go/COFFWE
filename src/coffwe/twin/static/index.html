@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=m6b-1">
+  <link rel="stylesheet" href="/static/style.css?v=m7-1">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -78,6 +78,7 @@
           <button data-tab="policies" type="button">Policies</button>
           <button data-tab="fertilizer" type="button">Fertilizer</button>
           <button data-tab="orders" type="button">Orders</button>
+          <button data-tab="whatif" type="button">What-if</button>
           <button data-tab="mlog" type="button">Log</button>
         </div>
         <section id="tab-advisor" class="tab">
@@ -101,6 +102,18 @@
           <div id="o-fields" class="row"></div>
           <div class="row">On <input id="o-date" type="date"> <button id="o-send" class="primary" type="button">Send order</button></div>
           <p class="note">Irrigation and picking crews are planned at dawn: an order for today runs tomorrow. Other orders run within the next estate hour.</p>
+        </section>
+        <section id="tab-whatif" class="tab" hidden>
+          <p class="note">Try a plan on copies of the estate before doing it for real. Each copy runs ahead across many plausible weathers; every plan sees the <b>same</b> weathers, so differences are the plan's doing. Two starting points: <b>truth</b> (an exact copy of the simulator) and <b>belief</b> (the copy with the twin's estimates of soil water, crop and hives in place of the truth): what a real estate could run.</p>
+          <div id="wi-plans"></div>
+          <div class="row"><button id="wi-add-plan" type="button">+ Another plan</button></div>
+          <div class="row">Run for <select id="wi-horizon"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="season">to the season's end</option></select>
+            across <select id="wi-members"><option value="10">10</option><option value="20" selected>20</option><option value="30">30</option></select> weathers
+            <button id="wi-run" class="primary" type="button">Try it</button></div>
+          <div id="wi-status"></div>
+          <div id="wi-result"></div>
+          <details><summary>Past what-ifs</summary><div id="wi-runs"></div></details>
+          <details><summary>Prices (for the money view)</summary><div id="wi-prices"></div></details>
         </section>
         <section id="tab-mlog" class="tab" hidden><div id="manage-log" class="ctl-log"></div></section>
       </div>
@@ -202,6 +215,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=m6b-1"></script>
+  <script type="module" src="/static/app.js?v=m7-1"></script>
 </body>
 </html>
