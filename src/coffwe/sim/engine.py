@@ -173,6 +173,7 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         write_hive_feedings,
         write_hive_inspections,
         write_livestock,
+        write_m6_records,
         write_machines,
         write_produce,
         write_soil_tests,
@@ -198,6 +199,7 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         counts |= write_hive_inspections(session, estate.hive_inspections, lambda d: True)
         counts |= write_produce(session, estate.produce)
         counts |= write_hive_feedings(session, estate.bees, lambda d: d >= EVENTS_START)
+        counts |= write_m6_records(session, estate, lambda d: d >= EVENTS_START)
         set_estate_clock(session, datetime.combine(end, time(0, 0), tzinfo=IST_ZONE))
         session.commit()
     return counts

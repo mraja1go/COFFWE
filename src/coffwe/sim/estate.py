@@ -161,6 +161,7 @@ class Estate:
         self.hive_inspections = HiveInspections(seed)  # the beekeeper's weekly round
         self.produce = Produce(seed)  # pepper, areca and honey lots, and their stores
         self.forecast = RegionalForecast(seed)  # the district forecast, issued each evening
+        self.answer_key: list[dict] = []  # the truth, day by day, for grading forecasts (M6)
         self.machines = MachineModel(stream(seed, "machines"))
         self.organics = OrganicsModel(self.harvest.ledger, ledger_from=EVENTS_START)
         self.workforce = stream(seed, "workforce")  # absences, field-work blocks
@@ -266,6 +267,55 @@ class Estate:
         self.wildlife.begin_day(self.day)
         self._day_hours, self._day_weather = [], []
 
+    def _answer_key(self, day: date, day_hours: list) -> list[dict]:
+        """The truth the M6 scoreboard grades the twin's forecasts against, for one day:
+        written to the database's answer key, which the twin never reads."""
+
+        def today(rows: list[dict], key: str, when) -> list[dict]:
+            out = []  # (today's rows are the last ones: scan back to yesterday)
+            for r in reversed(rows):
+                if r[key] != when:
+                    break
+                out.append(r)
+            return out
+
+        wx = self._day_weather
+        t = [w["air_temperature"] for w in wx]
+        rows = [
+            ("estate", "rain_mm", sum(w["rainfall"] for w in wx)),
+            ("estate", "tmax_c", max(t)),
+            ("estate", "tmin_c", min(t)),
+        ]
+        sm = np.mean([hr["soil_moisture"] for hr in day_hours], axis=0)
+        rows += [
+            (f"block:{b.code}", "soil_moisture", v)
+            for b, v in zip(self.soil.blocks, sm, strict=True)
+        ]
+        for r in today(self.coffee_rows, "date", pd.Timestamp(day)):
+            u = f"crop:{r['block_code']}-{r['variety']}"
+            rows += [
+                (u, "ripened_kg", r["ripened_kg"]),
+                (u, "ripe_kg", r["ripe_kg"] + r["overripe_kg"]),
+            ]
+        for r in today(self.pests.daily, "day", day):
+            u = f"crop:{r['block_code']}-{r['variety']}"
+            rows += [
+                (u, "rust_incidence", r["rust_incidence"]),
+                (u, "cbb_infestation", r["cbb_infestation"]),
+            ]
+        if self.bees is not None:
+            rows += [
+                (f"hive:{r['hive_code']}", "stores_kg", r["stores_kg"])
+                for r in today(self.bees.daily, "day", day)
+            ]
+        rows += [
+            (f"asset:{r['asset_code']}", "faulty", float(r["status"] == "faulty"))
+            for r in today(self.machines.daily, "day", day)
+        ]
+        return [
+            {"day": day, "entity": e, "attr": a, "value": round(float(v), 5)} for e, a, v in rows
+        ]
+
     def _end_day(self) -> None:
         day, seed = self.day, self.seed
         coffee, harvest, pests, plants = self.coffee, self.harvest, self.pests, self.plants
@@ -367,6 +417,8 @@ class Estate:
             self.hive_inspections.on_day(day, bees)
         if getattr(self, "forecast", None) is None:  # (a checkpoint from before M6)
             self.forecast = RegionalForecast(seed)
+        if getattr(self, "answer_key", None) is None:
+            self.answer_key = []
         self.forecast.issue(day, self.weather)  # this evening's 1-7 day district forecast
         if getattr(self, "produce", None) is None:  # (a checkpoint from before M5c)
             self.produce = Produce(seed)
@@ -437,6 +489,7 @@ class Estate:
                 bees.colonies,
                 [r for r in machines.daily if r["day"] == day],
             )
+        self.answer_key += self._answer_key(day, day_hours)  # (last: every model has written)
 
     # --- the soil: nutrients, the fertilizer calendar, the lab -----------------------------
 
@@ -760,6 +813,8 @@ class Estate:
         self.pests.trap_counts = keep(self.pests.trap_counts, "day")
         self.manager.log = keep(self.manager.log, "date")
         self.manager.ipm_log = keep(self.manager.ipm_log, "day")
+        self.forecast.issued = keep(self.forecast.issued, "issued_on")
+        self.answer_key = keep(self.answer_key, "day")
         m = self.machines
         m.daily, m.events = keep(m.daily, "day"), keep(m.events, "day")
         m.spares_used = [s for s in m.spares_used if s[0] >= before]

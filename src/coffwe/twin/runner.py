@@ -31,6 +31,7 @@ from coffwe.estate_data import BLOCKS
 from coffwe.twin.alerts import EntityAlerts
 from coffwe.twin.crop import CropFilter, block_from_mast
 from coffwe.twin.diagnosis import Diagnoser, Reading
+from coffwe.twin.forecasts import Forecaster
 from coffwe.twin.inventory import InventoryAlerts
 from coffwe.twin.livestock import LivestockFilter
 from coffwe.twin.reconcile import reconcile_day
@@ -46,6 +47,7 @@ ESTIMATORS = (
     "diagnosis.py",
     "alerts.py",
     "inventory.py",
+    "forecasts.py",
     "runner.py",
 )
 BLOOM_DAYS = 4  # coffee flowers stay open (and full of nectar) ~3-4 days
@@ -93,6 +95,7 @@ class TwinState:
     diag: Diagnoser = field(default_factory=Diagnoser)
     entity_alerts: EntityAlerts = field(default_factory=EntityAlerts)
     inventory_alerts: InventoryAlerts = field(default_factory=InventoryAlerts)
+    forecaster: Forecaster = field(default_factory=Forecaster)  # M6: the models, nightly
     diag_seen: datetime | None = None  # readings that arrived up to here have been looked at
     stats: dict = field(default_factory=lambda: {"hours": 0, "rows": 0, "events": 0})
 
@@ -304,6 +307,10 @@ class TwinRunner:
             )
         ]
         s.diag.observe(cut, [Reading(*r) for r in rows], statuses, jobs)
+        f = getattr(s, "forecaster", None)
+        if f is not None:  # M6: the learned detector's second opinion (a note, never an alert)
+            m5 = {k[0].split(":", 1)[1] for k in s.diag.alerts if k[0].startswith("sensor:")}
+            f.second_opinion(c, [(r[0], r[2], r[3], r[5]) for r in rows], m5, cut)
         for j in jobs:  # a recalibrated or new soil probe: the twin forgets its old bias
             sensor = j["sensor"] or ""
             if sensor.endswith("-soil_moisture") and j["job"] in ("recalibrate", "replace"):
@@ -374,6 +381,13 @@ class TwinRunner:
         self._write_alerts(c, s.entity_alerts)
         s.inventory_alerts.daily(c, day, s.crop)  # M5c
         self._write_alerts(c, s.inventory_alerts)
+        # M6: tonight's forecasts (models trained on simulated seasons), and their alerts
+        f = getattr(s, "forecaster", None)
+        if f is None:
+            f = s.forecaster = Forecaster()
+        end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=IST)
+        f.daily(c, day, s.soil, s.crop, end)
+        self._write_alerts(c, f.alerts)
         s.daily_done = day
 
     def _replay_days(self, now: datetime) -> None:

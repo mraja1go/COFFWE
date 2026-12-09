@@ -75,6 +75,7 @@ uv run python -m coffwe.live run --fresh   # start the estate over
 # In the twin: PEOPLE in the navigator (each worker's day, live); Movement: truth vs tracked
 # 🧠 Twin: estimates scored against the truth, alerts (sensors, stations, blocks, cows, hives,
 #   machines, stores), the stores, and the reconciliation log; Nature -> Break a sensor to test it
+#   Forecasts (the M6 models, every night) and the Scoreboard (forecasts vs what happened)
 uv run python -m coffwe.twin run           # the twin's estimators alone (coffwe.live run starts them)
 uv run python -m coffwe.sim fingerprint    # has the simulation's behaviour changed?
 ```
@@ -84,7 +85,7 @@ Classical ML (Phase 4 M6): models trained on 30 simulated seasons, tested on see
 ```bash
 uv run python -m coffwe.ml factory     # simulate 30 varied seasons -> data/ml/datasets (~6 min)
 uv run python -m coffwe.ml train       # fit each baseline -> linear -> forest -> boosting ladder
-uv run python -m coffwe.ml report      # regenerate docs/phase4-m6a-report.md
+uv run python -m coffwe.ml report      # regenerate docs/phase4-m6-report.md
 ```
 
 It starts Mosquitto and ingestion itself when needed. In the app: 🌦 Nature (weather, climate, pests — the simulator) and 🧑‍🌾 Manage (advisor, policies, fertilizer calendar, orders — the estate's management).

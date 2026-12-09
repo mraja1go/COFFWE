@@ -271,6 +271,22 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         now = await asyncio.to_thread(service.estate_now)
         return await asyncio.to_thread(stores, db_url, now)
 
+    @app.get("/api/twin/forecasts")
+    async def twin_forecasts():
+        """Tonight's forecasts from the models (M6), and the fault detector's second opinions."""
+        from coffwe.twin.views import forecasts
+
+        now = await asyncio.to_thread(service.estate_now)
+        return {"as_of": now.isoformat()} | await asyncio.to_thread(forecasts, db_url, now)
+
+    @app.get("/api/twin/scoreboard")
+    async def twin_scoreboard(days: int = 90):
+        """Past forecasts graded against the answer key and against the estate's records."""
+        from coffwe.twin.views import forecast_score
+
+        now = await asyncio.to_thread(service.estate_now)
+        return await asyncio.to_thread(forecast_score, db_url, now, min(max(days, 7), 365))
+
     @app.get("/api/twin/diagnosis")
     async def diagnosis_score():
         """The twin's sensor and station alerts graded against the live answer key."""

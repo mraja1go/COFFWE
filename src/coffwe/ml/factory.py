@@ -37,7 +37,18 @@ VARIANTS = [
     ("lean-fertilizer", {"fertilizer_scale": 0.5}),
     ("rich-fertilizer", {"fertilizer_scale": 1.4}),
 ]
-TASKS = ("soil", "weather", "pest", "yield", "fault")
+TASKS = (
+    "soil",
+    "weather",
+    "pest",
+    "yield",
+    "fault",
+    "picking",
+    "machine",
+    "drying",
+    "milk",
+    "hive",
+)
 
 
 def seeds(n: int) -> list[int]:
@@ -74,12 +85,19 @@ def build(seed: int, test: bool) -> dict[str, int]:
             fc[c] = pd.to_datetime(fc[c]).dt.date
         fc = fc.drop(columns=["day"], errors="ignore")
         twin = D.twin_soil(obs)
+        crop = D.crop_replay(s, fsb, D.replay_days(s, RUN_END))  # the twin's crop filter (M4b)
         out = {
             "soil": D.soil_dataset(seed, mast, fsb, twin, tb, fc),
             "weather": D.weather_dataset(seed, mast, tw, fc),
             "pest": D.pest_dataset(seed, s, fsb, mast),
-            "yield": D.yield_dataset(seed, s, mast, RUN_END),
+            "yield": D.yield_dataset(seed, s, mast, RUN_END, crop),
             "fault": D.fault_dataset(seed, obs, 1.0 if test else TRAIN_OK_RATE),
+            # M6b
+            "picking": D.picking_dataset(seed, s, crop, fc),
+            "machine": D.machine_dataset(seed, s),
+            "drying": D.drying_dataset(seed, s, mast, fc),
+            "milk": D.milk_dataset(seed, s),
+            "hive": D.hive_dataset(seed, s, mast, fc),
         }
         sizes = {}
         for task, df in out.items():
@@ -94,7 +112,7 @@ def build(seed: int, test: bool) -> dict[str, int]:
 
 def run_factory(n: int = 30, workers: int = 8) -> None:
     test = set(test_seeds(n))
-    todo = [s for s in seeds(n) if not (ROOT / "fault" / f"seed{s}.parquet").exists()]
+    todo = [s for s in seeds(n) if not (ROOT / "hive" / f"seed{s}.parquet").exists()]
     print(f"{len(todo)} of {n} seeds to build ({len(test)} held out for testing)")
     with ProcessPoolExecutor(workers) as pool:
         futs = {s: pool.submit(build, s, s in test) for s in todo}

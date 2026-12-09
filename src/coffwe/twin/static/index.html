@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=m5-3">
+  <link rel="stylesheet" href="/static/style.css?v=m6b-1">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -110,6 +110,8 @@
         <div class="tabs">
           <button data-ttab="score" class="on" type="button">Score</button>
           <button data-ttab="alerts" type="button">Alerts</button>
+          <button data-ttab="forecasts" type="button">Forecasts</button>
+          <button data-ttab="board" type="button">Scoreboard</button>
           <button data-ttab="stores" type="button">Stores</button>
           <button data-ttab="recon" type="button">Reconciliation</button>
         </div>
@@ -124,6 +126,14 @@
           <p class="note">What needs attention, from the twin's estimates and the estate's records. Sensors with an open fault are <b>quarantined</b>: the twin stops using them. "Do it" sends the suggested order (you decide).</p>
           <label class="muted"><input id="alerts-resolved" type="checkbox"> show recently resolved</label>
           <div id="alerts"></div>
+        </section>
+        <section id="ttab-forecasts" class="ttab" hidden>
+          <p class="note">What the twin's models expect, made each night from what the estate knows: readings, the twin's own estimates, the books and the district forecast. Ranges are ±2× each model's typical error on seasons it never saw. Models trained on 30 simulated seasons (M6).</p>
+          <div id="forecasts"></div>
+        </section>
+        <section id="ttab-board" class="ttab" hidden>
+          <p class="note">Every forecast whose day has come, graded twice: against the simulator's <b>answer key</b> (the truth) and against the estate's own <b>records</b> (rain gauge, probes, picking register, milk book, inspections, scouting): what a real estate could check. Lower is better. For weather, the district forecast is graded beside the twin's.</p>
+          <div id="board"></div>
         </section>
         <section id="ttab-stores" class="ttab" hidden>
           <p class="note">The stores as the estate's ledger has them: inputs on hand, days of cover at the recent rate of use, and the next requirement from the fertilizer calendar; produce by stage.</p>
@@ -192,6 +202,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=m5-3"></script>
+  <script type="module" src="/static/app.js?v=m6b-1"></script>
 </body>
 </html>

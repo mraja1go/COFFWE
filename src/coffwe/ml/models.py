@@ -103,7 +103,9 @@ def _importance(model, x, y, kind, features, n=20_000) -> list:
     return [(features[i], float(r.importances_mean[i])) for i in order]
 
 
-def climb(name, kind, train, test, features, target, baselines, offset=None, weight=None) -> dict:
+def climb(
+    name, kind, train, test, features, target, baselines, offset=None, weight=None, select=None
+) -> dict:
     """Fit the ladder for one target; score baselines and models on the test seeds.
 
     `offset`: a column the models predict the change from (persistence + a learned change).
@@ -126,6 +128,8 @@ def climb(name, kind, train, test, features, target, baselines, offset=None, wei
         fitted[m] = (model, p)
     key = "rmse" if kind == "reg" else "brier"
     best = min((r for r in rows if r["kind"] == "model"), key=lambda r: r[key])["model"]
+    if select == "auc":  # (rare events: the Brier score barely moves; ranking is what's useful)
+        best = max((r for r in rows if r["kind"] == "model"), key=lambda r: r["auc"] or 0)["model"]
     base = min((r for r in rows if r["kind"] == "baseline"), key=lambda r: r[key])
     for r in rows:
         r["skill"] = 1 - r[key] / base[key] if base[key] else None
@@ -386,7 +390,8 @@ YIELD_X = {
         "irrigates",
     ],
 }
-YIELD_X["oct"] = YIELD_X["jun"] + ["count_kg_per_bush", "rain_to_date"]
+YIELD_X["jun"] += ["twin_crop_per_plant"]  # (M6b: on top of the twin's crop estimate)
+YIELD_X["oct"] = YIELD_X["jun"] + ["count_kg_per_bush", "rain_to_date", "twin_crop_sd_per_plant"]
 
 
 def yields() -> list[dict]:
@@ -398,6 +403,7 @@ def yields() -> list[dict]:
         base = {"climatology (an ordinary season)": te.variety.map(clim).to_numpy()}
         if asof == "oct":
             base["the estate's crop count"] = te.count_kg_per_bush.to_numpy()
+        base["the twin's crop estimate"] = te.twin_crop_per_plant.to_numpy()
         r = climb(f"yield_{asof}", "reg", tr, te, YIELD_X[asof], "y_kg_per_plant", base)
         pred = r.pop("_pred")
         # the number that matters: the estate's season total, per test season
@@ -542,7 +548,180 @@ def fault() -> list[dict]:
     return results
 
 
-TASKS = {"weather": weather, "soil": soil, "pest": pest, "yield": yields, "fault": fault}
+# --- M6b -------------------------------------------------------------------------------------
+
+PICK_X = [
+    "week",
+    "proj",
+    "twin_ripe_kg",
+    "twin_overripe_kg",
+    "twin_green_kg",
+    "twin_season_left_kg",
+    "twin_ripe_kg_sd",
+    "twin_green_kg_sd",
+    "scout_ripe",
+    "scout_green",
+    "scout_age_d",
+    "fc_tmax",
+    "arabica",
+    "plants",
+    "doy_sin",
+    "doy_cos",
+]
+
+
+def picking() -> list[dict]:
+    tr, te = load("picking", "train"), load("picking", "test")
+    r = climb(
+        "picking_load",
+        "reg",
+        tr,
+        te,
+        PICK_X,
+        "y_kg",
+        {
+            "the twin's own projection (physics, normal weather)": te.proj,
+            "no ripening (zero)": np.zeros(len(te)),
+        },
+    )
+    pred = r.pop("_pred")
+    r["by_lead"] = [
+        {
+            "lead": k,
+            "persistence": _rmse(te.y_kg[te.week == k], te.proj[te.week == k]),
+            "model": _rmse(te.y_kg[te.week == k], pred[te.week.to_numpy() == k]),
+        }
+        for k in range(1, 5)
+    ]
+    # the estate's total for the coming week: what decides how many pickers to hire
+    t = (
+        te.assign(pred=pred)
+        .query("week == 1")
+        .groupby(["seed", "day"])[["y_kg", "pred", "proj"]]
+        .sum()
+    )
+    t = t[t.y_kg > 500]  # (weeks with a real harvest)
+    r["estate_total_error_pct"] = {
+        "model": float((abs(t.pred - t.y_kg) / t.y_kg).mean() * 100),
+        "the twin's own projection (physics, normal weather)": float(
+            (abs(t.proj - t.y_kg) / t.y_kg).mean() * 100
+        ),
+    }
+    return [r]
+
+
+MACHINE_X = [
+    "wear",
+    "usage",
+    "usage_30d",
+    "days_since_service",
+    "days_since_failure",
+    "month",
+    "kind_id",
+]
+WEAR_RULE = 80.0  # M5's "due for service" alert
+
+
+def machine() -> list[dict]:
+    tr, te = load("machine", "train"), load("machine", "test")
+    r = climb(
+        "machine_failure",
+        "clf",
+        tr,
+        te,
+        MACHINE_X,
+        "y_fail",
+        {
+            "base rate": np.full(len(te), tr.y_fail.mean()),
+            "M5 rule (wear 80%+: due for service)": (te.wear >= WEAR_RULE).astype(float),
+        },
+        select="auc",
+    )
+    pred = r.pop("_pred")
+    y = te.y_fail.to_numpy()
+    order = np.argsort(-pred)
+    r["ranking"] = {"base_rate": float(y.mean())}
+    for k in (0.01, 0.05, 0.10):
+        top = y[order[: int(len(y) * k)]]
+        r["ranking"][f"top {k:.0%}"] = {
+            "failure_rate": float(top.mean()),
+            "share_of_failures": float(top.sum() / y.sum()),
+        }
+    return [r]
+
+
+DRY_X = ["washed", "kg", "month", "obs_rain_3d", "obs_solar", "fc_rain_7d", "fc_pop_7d"]
+
+
+def drying() -> list[dict]:
+    tr, te = load("drying", "train"), load("drying", "test")
+    avg = tr.groupby("washed").y_days.mean()
+    r = climb(
+        "drying_days",
+        "reg",
+        tr,
+        te,
+        DRY_X,
+        "y_days",
+        {"the usual time for its method": te.washed.map(avg).to_numpy()},
+    )
+    r.pop("_pred")
+    return [r]
+
+
+MILK_X = ["l_last", "l_3d", "l_7d", "l_14d", "dim", "pregnant", "in_treatment", "month"]
+
+
+def milk() -> list[dict]:
+    tr, te = load("milk", "train"), load("milk", "test")
+    r = climb(
+        "milk_week",
+        "reg",
+        tr,
+        te,
+        MILK_X,
+        "y_l",
+        {"her last week's average": te.l_7d, "her last day": te.l_last},
+    )
+    pred = r.pop("_pred")
+    t = te.assign(pred=pred).groupby(["seed", "day"])[["y_l", "pred", "l_7d"]].sum()
+    r["estate_total_error_pct"] = {
+        "model": float((abs(t.pred - t.y_l) / t.y_l).mean() * 100),
+        "her last week's average": float((abs(t.l_7d - t.y_l) / t.y_l).mean() * 100),
+    }
+    return [r]
+
+
+HIVE_X = ["stores", "frames", "d_stores", "month", "rain_14d", "fc_rain_7d", "doy_sin", "doy_cos"]
+
+
+def hive() -> list[dict]:
+    tr, te = load("hive", "train"), load("hive", "test")
+    r = climb(
+        "hive_stores",
+        "reg",
+        tr,
+        te,
+        HIVE_X,
+        "y_stores",
+        {"the last inspection (no change)": te.stores},
+    )
+    r.pop("_pred")
+    return [r]
+
+
+TASKS = {
+    "weather": weather,
+    "soil": soil,
+    "pest": pest,
+    "yield": yields,
+    "fault": fault,
+    "picking": picking,
+    "machine": machine,
+    "drying": drying,
+    "milk": milk,
+    "hive": hive,
+}
 
 
 def train(tasks=None) -> dict:

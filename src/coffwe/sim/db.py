@@ -561,6 +561,79 @@ def write_hive_feedings(session: Session, bees, wanted) -> dict[str, int]:
     return {"hive_feedings": len(rows)}
 
 
+def write_m6_records(session: Session, estate, wanted) -> dict[str, int]:
+    """M6: the district forecast, the trap rounds and the IPM (spray) log -- records the
+    twin's models read -- and the answer key, which only the scoreboard reads."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from coffwe.db.models import AnswerKey, RegionalForecastRecord, SprayRecord, TrapCount
+
+    blocks = _codes(session, Block)
+    counts = {}
+    fc = getattr(estate, "forecast", None)
+    rows = [
+        {
+            k: f[k]
+            for k in (
+                "issued_on",
+                "target_day",
+                "lead_days",
+                "rain_mm",
+                "rain_chance",
+                "tmax_c",
+                "tmin_c",
+                "rh_pct",
+                "wind_ms",
+            )
+        }
+        for f in (fc.issued if fc is not None else [])
+        if wanted(f["issued_on"])
+    ]
+    for model, data, key in (
+        (RegionalForecastRecord, rows, "regional_forecasts"),
+        (
+            TrapCount,
+            [
+                {
+                    "counted_on": _day(t["day"]),
+                    "block_id": blocks[t["block_code"]],
+                    "traps": int(t["traps"]),
+                    "catch": int(t["catch"]),
+                }
+                for t in estate.pests.trap_counts
+                if wanted(_day(t["day"]))
+            ],
+            "trap_counts",
+        ),
+        (
+            SprayRecord,
+            [
+                {
+                    "done_on": _day(x["day"]),
+                    "block_id": blocks[x["block_code"]],
+                    "action": str(x["action"]),
+                    "scouted": x.get("scouted"),
+                }
+                for x in estate.manager.ipm_log
+                if wanted(_day(x["day"])) and x.get("block_code") in blocks
+            ],
+            "ipm_log",
+        ),
+    ):
+        if data:
+            session.execute(insert(model), data)
+        counts[key] = len(data)
+    keys = [r for r in getattr(estate, "answer_key", []) if wanted(r["day"])]
+    for i in range(0, len(keys), 5000):
+        session.execute(pg_insert(AnswerKey).values(keys[i : i + 5000]).on_conflict_do_nothing())
+    counts["answer_key_daily"] = len(keys)
+    return counts
+
+
+def _day(v) -> date:
+    return v.date() if hasattr(v, "date") and callable(v.date) else v
+
+
 # --- the live estate: one finished day at a time -----------------------------------------
 
 
@@ -613,6 +686,7 @@ class LiveWriter:
         )
         counts |= write_sensor_jobs(session, getattr(estate, "sensor_jobs", None) or [], day)
         counts |= write_hive_feedings(session, estate.bees, lambda d: d == day)
+        counts |= write_m6_records(session, estate, lambda d: d == day)
         # lots harvested today, or that moved on today (dried, stored, dispatched)
         counts |= write_produce(
             session,

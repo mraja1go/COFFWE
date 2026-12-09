@@ -1337,3 +1337,76 @@ class HiveFeeding(Base):
     hive_id: Mapped[int] = mapped_column(ForeignKey("hives.id"), index=True)
     sugar_kg: Mapped[float]
     reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class RegionalForecastRecord(Base):
+    """The district weather forecast the estate receives each evening, for 1-7 days ahead
+    (IMD-style: issued for lower, warmer ground than the estate). The twin's weather
+    models correct it with the estate's own mast."""
+
+    __tablename__ = "regional_forecasts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    issued_on: Mapped[date] = mapped_column(index=True)
+    target_day: Mapped[date] = mapped_column(index=True)
+    lead_days: Mapped[int] = mapped_column(SmallInteger)
+    rain_mm: Mapped[float]
+    rain_chance: Mapped[float]
+    tmax_c: Mapped[float]
+    tmin_c: Mapped[float]
+    rh_pct: Mapped[float]
+    wind_ms: Mapped[float]
+
+
+class TrapCount(Base):
+    """The weekly berry-borer pheromone trap round: beetles caught per block."""
+
+    __tablename__ = "trap_counts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    counted_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    traps: Mapped[int]
+    catch: Mapped[int]
+
+
+class SprayRecord(Base):
+    """The IPM log: each spray or field action against pests (Bordeaux mixture, Beauveria,
+    gleaning...), per block, with the scouted level that triggered it."""
+
+    __tablename__ = "ipm_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    done_on: Mapped[date] = mapped_column(index=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id"), index=True)
+    action: Mapped[str] = mapped_column(String(32))
+    scouted: Mapped[float | None]
+
+
+class AnswerKey(Base):
+    """The simulator's truth, day by day, for grading the twin's forecasts (M6). Only the
+    scoreboard reads it -- never the twin, which must forecast from what the estate knows."""
+
+    __tablename__ = "answer_key_daily"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    entity: Mapped[str] = mapped_column(String(48), primary_key=True)
+    attr: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[float]
+
+
+class TwinForecast(Base):
+    """What the twin's models forecast each night (M6): a value (or a probability) for an
+    entity on a target day, with its range."""
+
+    __tablename__ = "twin_forecasts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    made_on: Mapped[date] = mapped_column(index=True)
+    model: Mapped[str] = mapped_column(String(32), index=True)
+    entity: Mapped[str] = mapped_column(String(48), index=True)
+    target_day: Mapped[date] = mapped_column(index=True)
+    value: Mapped[float]
+    lo: Mapped[float | None]
+    hi: Mapped[float | None]
+    detail: Mapped[dict | None] = mapped_column(JSONB)

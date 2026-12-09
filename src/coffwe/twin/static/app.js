@@ -917,7 +917,9 @@ function renderDetail(d) {
   const est = d.key.startsWith("animal:") || d.key.startsWith("hive:") ? twinBox([d.key])
     : d.kind === "station" && d.code.startsWith("FS-") ? twinBox([`sensor:${d.code}-soil_moisture`]) : "";
   const diag = d.kind === "station" ? `<div class="station-diag" data-station="${d.code}">${stationAlertsHtml(d.code)}</div>` : "";
-  return liveBox + est + diag + readings + renderDetailBody(d);
+  const fc = ["animal", "hive", "asset"].some((k) => d.key.startsWith(k + ":")) ? fcBox([d.key])
+    : d.kind === "station" ? fcBox([`station:${d.code}`]) : "";
+  return liveBox + est + fc + diag + readings + renderDetailBody(d);
 }
 
 // A station's sensors, live: redrawn on every state the twin pushes; changed values flash.
@@ -967,6 +969,7 @@ async function fillAreaInfo(box, area) {
   box.innerHTML = `<h4>Block</h4>${table({ name: a.name, area: `${a.acres} ac`, slope: a.slope, shade: `${a.shade_pct}%`, elevation: `${a.elevation_m[0]}–${a.elevation_m[1]} m` })}` +
     (a.conditions ? `<h4>Live conditions</h4>${table(conditions(a.conditions))}` : "") +
     twinBox([`block:${area}`, `crop:${area}-AR`, `crop:${area}-RB`]) +
+    fcBox([`block:${area}`, `crop:${area}-AR`, `crop:${area}-RB`]) +
     (a.plant_status ? `<h4>Plants · truth</h4>${statusBar(a.plant_status.truth)}<h4>Plants · known to the estate</h4>${statusBar(a.plant_status.known)}` : "") +
     (a.pilot ? "" : "<p class='note'>Simulated at block level for now; individual plants come when the pilot expands.</p>");
 }
@@ -1676,6 +1679,8 @@ async function refreshTwin() {
     if (sc.available) for (const r of sc.rows) (twin.truth[r.entity] ||= {})[r.attribute] = r.truth;
     twin.score = sc;
     twin.alerts = (await (await fetch("/api/twin/alerts")).json()).alerts;
+    twin.fc = await (await fetch("/api/twin/forecasts")).json();
+    document.querySelectorAll(".fc-box").forEach((box) => { box.innerHTML = forecastHtml(box.dataset.entities.split(",")); });
     document.querySelectorAll(".station-diag").forEach((box) => { box.innerHTML = stationAlertsHtml(box.dataset.station); });
   } catch (e) { /* the twin process may still be starting */ }
 }
@@ -1771,6 +1776,8 @@ function showTwinTab(name) {
   if (name === "recon") renderRecon();
   else if (name === "alerts") renderAlerts();
   else if (name === "stores") renderStores();
+  else if (name === "forecasts") renderForecasts();
+  else if (name === "board") renderBoard();
   else { renderTwinDrawer(); renderDiagnosisScore(); }
 }
 document.querySelectorAll("#twin .tabs button").forEach((b) => b.addEventListener("click", () => showTwinTab(b.dataset.ttab)));
@@ -1816,7 +1823,7 @@ $("sf-go").addEventListener("click", () => act(() => {
 // --- Twin drawer: alerts, stores, diagnosis score ------------------------------------------
 
 const SEV = { urgent: "nodata", act: "stale", watch: "ok", info: "ok" };
-const CAT_ORDER = ["sensor", "station", "block", "cow", "hive", "machine", "inventory", "produce"];
+const CAT_ORDER = ["sensor", "station", "block", "harvest", "cow", "hive", "machine", "inventory", "produce"];
 async function renderAlerts() {
   const d = await (await fetch("/api/twin/alerts")).json();
   twin.alerts = d.alerts;
@@ -1883,4 +1890,119 @@ function stationAlertsHtml(code) {
   const mine = (twin.alerts || []).filter((a) => !a.resolved_at && (a.entity === `station:${code}` || a.entity.startsWith(`sensor:${code}-`)));
   if (!mine.length) return `<h4>Twin diagnosis</h4><p class="note">No faults found.</p>`;
   return `<h4>Twin diagnosis</h4>` + mine.map((a) => `<div class="ctl"><span class="badge ${SEV[a.severity]}">${a.severity}</span> <b>${a.title}</b>${a.quarantine ? ' <span class="tag">quarantined: not used by the twin</span>' : ""}<div class="small">${a.evidence}</div></div>`).join("");
+}
+
+
+// --- M6: the twin's forecasts and the scoreboard -------------------------------------------
+
+const FC_NAME = {
+  weather_tmax: "max temp", weather_tmin: "min temp", weather_wet_day: "chance of rain", weather_rain_mm: "rain",
+  soil_moisture: "soil water", rust_risk: "rust crosses 15% (4 weeks)", borer_risk: "borer crosses 5% (4 weeks)",
+  picking_load: "ripening", yield_jun: "season yield", yield_oct: "season yield", machine_failure: "breakdown (30 days)",
+  drying_days: "drying", milk_week: "milk, next 7 days", hive_stores: "stores in 2 weeks",
+};
+const dShort = (s) => new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+const n0 = (v, dp = 0) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dp, minimumFractionDigits: dp }));
+const pct = (p) => `${Math.round(100 * p)}%`;
+const riskBadge = (p) => `<span class="badge ${p >= 0.7 ? "nodata" : p >= 0.5 ? "stale" : "ok"}">${pct(p)}</span>`;
+const rng = (r, dp, u = "") => (r.lo != null ? ` <span class="muted">(${n0(Math.max(0, r.lo), dp)}–${n0(r.hi, dp)}${u})</span>` : "");
+
+function fcRows(model, entity) {
+  const m = ((twin.fc || {}).models || {})[model] || [];
+  return entity ? m.filter((r) => r.entity === entity) : m;
+}
+function forecastHtml(entities) {
+  if (!twin.fc || !twin.fc.made_on) return "";
+  let h = "";
+  for (const ent of entities) {
+    const rows = {};
+    if (ent.startsWith("block:")) {
+      const s = fcRows("soil_moisture", ent);
+      if (s.length) rows["soil water, next 7 days"] = s.map((r) => `${dShort(r.target_day)} <b>${n0(r.value, 3)}</b> <span class="muted">(${pct(Math.max(0, r.detail.available))} avail.)</span>`).join("<br>");
+    } else if (ent.startsWith("crop:")) {
+      for (const m of ["rust_risk", "borer_risk"]) for (const r of fcRows(m, ent)) rows[FC_NAME[m]] = riskBadge(r.value) + (r.detail.scouted != null ? ` <span class="muted">scouted now ${pct(r.detail.scouted)}</span>` : "");
+      const p = fcRows("picking_load", ent);
+      if (p.length) rows["ripening, kg per week"] = p.map((r) => `wk ${r.detail.week}: <b>${n0(r.value)}</b>${rng(r, 0)} <span class="muted">twin physics ${n0(r.detail.twin_projection)}</span>`).join("<br>");
+      for (const m of ["yield_oct", "yield_jun"]) for (const r of fcRows(m, ent)) rows[`season yield (ML, as of ${dShort(r.detail.asof)})`] = `<b>${n0(r.value)} kg</b>${rng(r, 0, " kg")}${r.detail.twin_kg > 0 ? `<div class="muted small">the twin's crop estimate: ${n0(r.detail.twin_kg)} kg still to come</div>` : ""}`;
+    } else if (ent.startsWith("animal:")) {
+      for (const r of fcRows("milk_week", ent)) rows["milk, next 7 days"] = `<b>${n0(r.value, 1)} L/day</b>${rng(r, 1)} <span class="muted">last week ${n0(r.detail.last_week, 1)}</span>`;
+    } else if (ent.startsWith("hive:")) {
+      for (const r of fcRows("hive_stores", ent)) rows[`stores on ${dShort(r.target_day)}`] = `<b>${n0(Math.max(0, r.value), 2)} kg</b>${rng(r, 2, " kg")} <span class="muted">inspected ${n0(r.detail.inspected, 2)} kg</span>`;
+    } else if (ent.startsWith("asset:")) {
+      for (const r of fcRows("machine_failure", ent)) rows["breakdown within 30 days"] = riskBadge(r.value) + ` <span class="muted">wear ${n0(r.detail.wear_pct)}%</span>`;
+    } else if (ent.startsWith("station:")) {
+      const code = ent.slice(8);
+      const notes = (twin.fc.second_opinion || []).filter((x) => x.sensor.startsWith(code + "-"));
+      if (notes.length) rows["learned detector"] = notes.slice(0, 4).map((x) => `${x.sensor.slice(code.length + 1).replaceAll("_", " ")}: looks <b>${x.kind}</b> (${pct(x.p)}) at ${new Date(x.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })}`).join("<br>") + `<div class="muted small">a second opinion only: M5's rules decide alerts and quarantine</div>`;
+    }
+    if (Object.keys(rows).length) h += `<h4>Forecast <span class="muted small">(models, made ${dShort(twin.fc.made_on)})</span></h4>${table(rows)}`;
+  }
+  return h;
+}
+function fcBox(entities) {
+  return `<div class="fc-box" data-entities="${entities.join(",")}">${forecastHtml(entities)}</div>`;
+}
+
+async function renderForecasts() {
+  const d = await (await fetch("/api/twin/forecasts")).json();
+  twin.fc = d;
+  if (!d.made_on) { $("forecasts").innerHTML = "<p class='note'>No forecasts yet: the twin makes them each night once a day's books are in (and needs trained models: <code>python -m coffwe.ml train</code>).</p>"; return; }
+  const M = d.models;
+  let h = `<p class="muted small">Made on the night of ${dShort(d.made_on)}.</p>`;
+  // weather: a 7-day strip, the twin's corrected forecast with the district's beside it
+  const wx = {};
+  for (const m of ["weather_tmax", "weather_tmin", "weather_wet_day", "weather_rain_mm"]) for (const r of M[m] || []) (wx[r.target_day] ||= {})[m] = r;
+  const days = Object.keys(wx).sort();
+  if (days.length) {
+    h += `<h4>Weather · next 7 days</h4><table class="score"><tr><th>Day</th><th>Max</th><th>Min</th><th>Rain chance</th><th>Rain</th></tr>` + days.map((day) => {
+      const w = wx[day], dist = (w.weather_tmax || w.weather_wet_day || {}).detail?.district || {};
+      return `<tr><td>${dShort(day)}</td><td class="v">${n0(w.weather_tmax?.value, 1)}°<div class="muted small">district ${n0(dist.tmax_c, 1)}°</div></td><td class="v">${n0(w.weather_tmin?.value, 1)}°<div class="muted small">${n0(dist.tmin_c, 1)}°</div></td><td class="v">${w.weather_wet_day ? pct(w.weather_wet_day.value) : "—"}<div class="muted small">${dist.rain_chance != null ? pct(dist.rain_chance) : ""}</div></td><td class="v">${n0(w.weather_rain_mm?.value, 1)} mm<div class="muted small">${n0(dist.rain_mm, 1)} mm</div></td></tr>`;
+    }).join("") + `</table><p class="note">Big numbers: the twin's forecast (the district forecast corrected with the estate's own mast). Small: the district forecast as issued.</p>`;
+  }
+  // soil: which blocks dry out this week
+  const soil = M.soil_moisture || [];
+  if (soil.length) {
+    const blocks = [...new Set(soil.map((r) => r.entity))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    h += `<h4>Soil water · available to the bushes</h4><table class="score"><tr><th>Block</th>${[1, 3, 5, 7].map((k) => `<th>+${k} d</th>`).join("")}</tr>` + blocks.map((b) => {
+      const mine = soil.filter((r) => r.entity === b);
+      return `<tr><td>${b.slice(6)}</td>${[1, 3, 5, 7].map((k) => { const r = mine.find((x) => x.detail.lead === k); const a = r ? r.detail.available : null; return `<td class="v">${a == null ? "—" : `<span class="badge ${a < 0.15 ? "nodata" : a < 0.3 ? "stale" : "ok"}">${pct(Math.max(0, a))}</span>`}</td>`; }).join("")}</tr>`;
+    }).join("") + `</table>`;
+  }
+  // pests
+  const risk = [...(M.rust_risk || []).map((r) => ({ ...r, pest: "rust" })), ...(M.borer_risk || []).map((r) => ({ ...r, pest: "borer" }))].sort((a, b) => b.value - a.value);
+  if (risk.length) h += `<h4>Pest risk · crossing the spray threshold within 4 weeks</h4><table class="score"><tr><th>Block</th><th>Pest</th><th>Risk</th></tr>` + risk.slice(0, 10).map((r) => `<tr><td>${r.entity.slice(5)}</td><td>${r.pest}</td><td class="v">${riskBadge(r.value)}</td></tr>`).join("") + `</table>`;
+  // picking
+  const pick = M.picking_load || [];
+  if (pick.length) {
+    const wk = [1, 2, 3, 4].map((k) => pick.filter((r) => r.detail.week === k));
+    h += `<h4>Picking load · cherry ripening per week</h4><table class="score"><tr><th>Week</th><th>Estate total</th><th>Twin physics alone</th><th>Most in</th></tr>` + wk.map((rows, i) => {
+      const tot = rows.reduce((s, r) => s + r.value, 0), phys = rows.reduce((s, r) => s + r.detail.twin_projection, 0);
+      const top = [...rows].sort((a, b) => b.value - a.value).slice(0, 2).map((r) => `${r.entity.slice(5)} ${n0(r.value / 1000, 1)} t`).join(", ");
+      return `<tr><td>${i + 1}</td><td class="v"><b>${n0(tot / 1000, 1)} t</b></td><td class="v">${n0(phys / 1000, 1)} t</td><td>${top}</td></tr>`;
+    }).join("") + `</table><p class="note">45 seasonal pickers take roughly 11–15 t a week (Arabica 45, Robusta 60 kg a picker-day).</p>`;
+  }
+  // yield
+  const yl = [...(M.yield_oct || []), ...(M.yield_jun || [])];
+  if (yl.length) {
+    const tot = yl.reduce((s, r) => s + r.value, 0), twinTot = yl.reduce((s, r) => s + (r.detail.twin_kg || 0), 0);
+    h += `<h4>Season yield (cherry)</h4><p>ML forecast <b>${n0(tot / 1000, 1)} t</b> for the season (as of ${dShort(yl[0].detail.asof)})${twinTot > 0 ? ` · the twin's crop estimate: ${n0(twinTot / 1000, 1)} t still to come` : " · the twin's own crop estimate starts once the berries mature (from about October)"}.</p>`;
+  }
+  // machines, milk, hives, drying
+  const mach = (M.machine_failure || []).filter((r) => r.value >= 0.05).sort((a, b) => b.value - a.value);
+  h += `<h4>Machines · breakdown risk in 30 days</h4>` + (mach.length ? `<table class="score">${mach.slice(0, 8).map((r) => `<tr><td>${r.entity.slice(6)}</td><td class="v">${riskBadge(r.value)} <span class="muted">wear ${n0(r.detail.wear_pct)}%</span></td></tr>`).join("")}</table>` : "<p class='note'>No machine above 5%.</p>");
+  const milk = M.milk_week || [];
+  if (milk.length) h += `<h4>Milk · next 7 days</h4><p>Herd: <b>${n0(milk.reduce((s, r) => s + r.value, 0), 1)} L/day</b> <span class="muted">(last week ${n0(milk.reduce((s, r) => s + r.detail.last_week, 0), 1)})</span></p>`;
+  const hv = (M.hive_stores || []).sort((a, b) => a.value - b.value);
+  if (hv.length) h += `<h4>Hives · stores in 2 weeks (lowest first)</h4><table class="score">${hv.slice(0, 6).map((r) => `<tr><td>${r.entity.slice(5)}</td><td class="v"><b>${n0(Math.max(0, r.value), 2)} kg</b>${rng(r, 2)} <span class="muted">by ${dShort(r.target_day)}</span></td></tr>`).join("")}</table>`;
+  const dry = M.drying_days || [];
+  if (dry.length) h += `<h4>Drying yard · ${dry.length} batches</h4><table class="score">${dry.sort((a, b) => a.target_day.localeCompare(b.target_day)).slice(0, 8).map((r) => `<tr><td>${r.entity.slice(6)}</td><td class="v">dry by <b>${dShort(r.target_day)}</b> <span class="muted">(${r.detail.days_left} d)</span></td></tr>`).join("")}</table>`;
+  $("forecasts").innerHTML = h;
+}
+
+async function renderBoard() {
+  const d = await (await fetch("/api/twin/scoreboard")).json();
+  if (!d.models || !d.models.length) { $("board").innerHTML = "<p class='note'>Nothing to grade yet: forecasts are graded once their day has passed (a day for tomorrow's weather, four weeks for pest risk).</p>"; return; }
+  const f = (v, u) => (v == null ? "—" : u === "probability" ? Number(v).toFixed(3) : Number(v).toFixed(u === "m³/m³" ? 4 : u === "kg" ? 0 : 2));
+  $("board").innerHTML = `<table class="score"><tr><th>Forecast</th><th>Score</th><th>vs answer key</th><th>vs estate records</th><th>District forecast</th></tr>` + d.models.map((m) => `<tr><td>${m.name}<div class="muted small">${m.unit}</div></td><td>${m.metric}</td><td class="v">${f(m.vs_truth, m.unit)}<div class="muted small">${m.graded_truth} graded${m.events_truth != null ? ` · ${m.events_truth} happened` : ""}</div></td><td class="v">${f(m.vs_records, m.unit)}<div class="muted small">${m.graded_records} graded</div></td><td class="v">${m.district_vs_truth != null ? f(m.district_vs_truth, m.unit) : ""}</td></tr>`).join("") + `</table>
+    <p class="note">MAE: average miss in the forecast's units. Brier: for chances, 0 is perfect, 0.25 is a coin toss. The gap between the two columns is what the estate's records hide: a picking register counts what was picked, not what ripened; probes carry their bias.</p>`;
 }
