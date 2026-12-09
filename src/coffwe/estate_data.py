@@ -242,7 +242,18 @@ PERMANENT_STAFF: list[tuple[str, bool, date]] = [
     ("field_worker", False, date(2024, 3, 1)),
 ]
 SEASONAL_PICKERS = 45
-SEASON_START, SEASON_END = date(2026, 11, 1), date(2027, 2, 28)
+SEASON_START, SEASON_END = date(2026, 11, 1), date(2027, 2, 28)  # the first contract
+
+
+def in_picking_season(day: date) -> bool:
+    """The seasonal pickers are hired every year, 1 November to the end of February (from
+    the first contract on; before it the estate is still spinning up)."""
+    return day >= SEASON_START and (day.month >= 11 or day.month <= 2)
+
+
+def in_late_tail(day: date) -> bool:
+    """March-April after a season: the last cherries, picked by the permanent field workers."""
+    return day >= SEASON_START and day.month in (3, 4)
 
 
 @dataclass(frozen=True)

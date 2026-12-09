@@ -38,6 +38,7 @@ from coffwe.sim.coffee import CoffeeModel
 from coffwe.sim.controls import DAY_ORDERS, ControlBook
 from coffwe.sim.croprecords import CropRecords
 from coffwe.sim.entities import agent_worker_row, entity_days, worker_days
+from coffwe.sim.forecast import RegionalForecast
 from coffwe.sim.harvest import HarvestModel
 from coffwe.sim.hydrology import WaterModel
 from coffwe.sim.inspections import HiveInspections
@@ -144,7 +145,9 @@ class Estate:
         self.seed, self.start, self.ipm = seed, start, ipm
         self.day = start  # the day being simulated
         self.hour = 0  # the next hour of it to simulate
-        self.weather = WeatherFeed(seed, start, end)
+        # (+8 days: the evening forecast looks a week past a batch run's end; weather
+        # depends only on the seed and the calendar day, so the run's own days don't change)
+        self.weather = WeatherFeed(seed, start, end + timedelta(days=8) if end else None)
         self.controls = ControlBook()  # your changes to weather, pests, policies, orders
 
         self.soil = soil_mod.SoilModel()
@@ -157,6 +160,7 @@ class Estate:
         self.crop_records = CropRecords(seed)  # blossom diary, crop counts, ripeness, register
         self.hive_inspections = HiveInspections(seed)  # the beekeeper's weekly round
         self.produce = Produce(seed)  # pepper, areca and honey lots, and their stores
+        self.forecast = RegionalForecast(seed)  # the district forecast, issued each evening
         self.machines = MachineModel(stream(seed, "machines"))
         self.organics = OrganicsModel(self.harvest.ledger, ledger_from=EVENTS_START)
         self.workforce = stream(seed, "workforce")  # absences, field-work blocks
@@ -361,6 +365,9 @@ class Estate:
             if getattr(self, "hive_inspections", None) is None:  # (checkpoints before M4c)
                 self.hive_inspections = HiveInspections(seed)
             self.hive_inspections.on_day(day, bees)
+        if getattr(self, "forecast", None) is None:  # (a checkpoint from before M6)
+            self.forecast = RegionalForecast(seed)
+        self.forecast.issue(day, self.weather)  # this evening's 1-7 day district forecast
         if getattr(self, "produce", None) is None:  # (a checkpoint from before M5c)
             self.produce = Produce(seed)
         self.produce.on_day(

@@ -26,9 +26,9 @@ import numpy as np
 from coffwe.estate_data import (
     BLOCKS,
     INVENTORY_ITEMS,
-    SEASON_END,
-    SEASON_START,
     WorkerSpec,
+    in_late_tail,
+    in_picking_season,
     worker_specs,
 )
 from coffwe.sim.coffee import CoffeeModel
@@ -120,9 +120,9 @@ class HarvestModel:
         days = pol["picking_days"] if pol else (0, 1, 2, 3, 4, 5)
         if day.weekday() not in days:  # Sunday off (or whatever the policy says)
             return []
-        if SEASON_START <= day <= SEASON_END:
+        if in_picking_season(day):  # (every year: was the first season only)
             pool = [w for w in self.workers if w.role == "picker"]
-        elif SEASON_END < day and day.month <= 4:
+        elif in_late_tail(day):
             pool = [w for w in self.workers if w.role == "field_worker"]  # late tail
         else:
             pool = []

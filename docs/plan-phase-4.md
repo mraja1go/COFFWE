@@ -50,7 +50,11 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 - *M5d* in the app: an Alerts view, station health with its cause, quarantined sensors marked, the stores (inputs and produce), the diagnosis score; the new Nature fault controls and Manage sensor-service orders.
 - Added on the way: a **network outage** alert (most stations silent at once is the shared link, not each radio). **M5a-M5d built 2026-12-08.**
 
-**M6 — Classical ML.** Yield, rust and borer risk, soil-moisture forecasts, a learned sensor-fault detector — trained on many simulated seasons, evaluated on held-out seeds.
+**M6 — Classical ML.** Yield, rust and borer risk, soil-moisture forecasts, a learned sensor-fault detector — trained on many simulated seasons, evaluated on held-out seeds. (decided 2026-12-09)
+- Every model learns only from what the estate **knows** (sensors, records, the twin's estimates) to predict the **truth**; trained on ~24 seasons, tested on ~6 seeds it has never seen.
+- A **ladder** per task: a baseline (persistence / climatology / the M5 rule / the raw forecast), then linear or logistic regression, then a random forest and gradient boosting -- so it's clear what each step buys.
+- *M6a* the **data factory** (~30 seasons, several years per seed, with policy variety: no pest management, no irrigation, leaner fertilizer) + the core models: **yield** per block, **rust & borer risk** (threshold crossings 2-4 weeks ahead), **soil-moisture forecast** (1-7 days), a **learned fault detector** head to head with M5's rules -- and **weather**: the simulator publishes an IMD-like **regional forecast** (1-7 days, errors growing with lead time, a hillside bias) and a local model corrects it with the estate's own mast (**Model Output Statistics**). A written **model report**. You review after M6a. **(M6a done 2026-12-09: docs/phase4-m6a-report.md.)**
+- *M6b* the additional forecasts -- **picking load** (ripe cherry per block, weeks ahead), **machine failure risk** (next month), **drying time, herd milk and hive readiness** -- the live twin running the models daily (a **Forecasts** tab, block panels, risk-driven alerts), and a **scoreboard** grading past forecasts against what happened on your estate.
 
 **M7 — What-if.** Fork the twin's current state and try alternatives (your proposed policy change vs the current one) across plausible weather, before applying it to the live estate.
 

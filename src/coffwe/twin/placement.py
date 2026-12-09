@@ -25,12 +25,11 @@ from coffwe.estate_data import (
     ASSETS,
     BLOCKS,
     CATTLE,
-    SEASON_END,
-    SEASON_START,
     SPECIES,
     STATIONS,
     block_species_counts,
     hive_specs,
+    in_picking_season,
     worker_specs,
 )
 from coffwe.twin import world as W
@@ -474,7 +473,7 @@ def place_workers(day) -> list[Entity]:
         "driver": "WORKSHOP",
         "watchman": "HOUSING",
     }
-    in_season = SEASON_START <= day <= SEASON_END
+    in_season = in_picking_season(day)
     ents = []
     for w in worker_specs():
         if w.employment_type == "seasonal" and not in_season:

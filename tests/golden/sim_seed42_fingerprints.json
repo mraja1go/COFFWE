@@ -123,6 +123,10 @@
   "rows": 268,
   "sha256": "7c1d7db5d0077da2772b6525ae26b40d993404937aec4a3f7fdc475852b3c2df"
  },
+ "regional_forecast": {
+  "rows": 3395,
+  "sha256": "9fda4daefe7d44b66fae08dce72565400b45bc0764c2b84b8aa45aca94c837d3"
+ },
  "ripeness_scouting": {
   "rows": 355,
   "sha256": "fc7637cc0923c473171347cd30d699f9cea00433b79202f2888ac02d20469c25"

@@ -79,6 +79,14 @@ uv run python -m coffwe.twin run           # the twin's estimators alone (coffwe
 uv run python -m coffwe.sim fingerprint    # has the simulation's behaviour changed?
 ```
 
+Classical ML (Phase 4 M6): models trained on 30 simulated seasons, tested on seeds they never saw.
+
+```bash
+uv run python -m coffwe.ml factory     # simulate 30 varied seasons -> data/ml/datasets (~6 min)
+uv run python -m coffwe.ml train       # fit each baseline -> linear -> forest -> boosting ladder
+uv run python -m coffwe.ml report      # regenerate docs/phase4-m6a-report.md
+```
+
 It starts Mosquitto and ingestion itself when needed. In the app: 🌦 Nature (weather, climate, pests — the simulator) and 🧑‍🌾 Manage (advisor, policies, fertilizer calendar, orders — the estate's management).
 
 ## Task autonomy

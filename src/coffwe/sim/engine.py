@@ -29,12 +29,23 @@ def run(
     write_db: bool = False,
     session_factory=None,  # defaults to the dev database (coffwe.db.base.SessionLocal)
     ipm: bool = True,  # False = counterfactual estate with no pest management at all
+    policy: dict | None = None,  # standing rules from day one (M6: seasons run differently)
+    fertilizer_scale: float | None = None,  # the default calendar's doses x this (M6)
+    tag: str = "",  # added to the run id
 ) -> TruthStore:
     end = start + timedelta(days=days)
-    run_id = run_id_for(seed, start, end) + ("" if ipm else "-noipm")
+    run_id = run_id_for(seed, start, end) + ("" if ipm else "-noipm") + (f"-{tag}" if tag else "")
     store = TruthStore.create(root, run_id)
 
     estate = Estate(seed, start, ipm, end=end)
+    t0 = datetime.combine(start, time(0), tzinfo=IST_ZONE)
+    if policy:
+        estate.controls.add("policy", dict(policy), t0, None, t0, "run variant")
+    if fertilizer_scale is not None:
+        from coffwe.sim.nutrients import DEFAULT_CALENDAR
+
+        entries = [e | {"kg_per_ha": e["kg_per_ha"] * fertilizer_scale} for e in DEFAULT_CALENDAR]
+        estate.controls.add("fertilizer_plan", {"entries": entries}, t0, None, t0, "run variant")
     for _ in range(days):
         estate.step_day()
     write_truth(estate, store, end)
@@ -128,6 +139,7 @@ def write_truth(estate: Estate, store: TruthStore, end: date) -> None:
         ("hive_inspections", estate.hive_inspections.records, "day"),
         ("weather_register", estate.crop_records.weather, "day"),
         ("produce_lots", estate.produce.rows(), "day"),
+        ("regional_forecast", [f | {"day": f["issued_on"]} for f in estate.forecast.issued], "day"),
         ("hive_feedings", getattr(estate.bees, "feedings", []) if estate.bees else [], "day"),
         *livestock_logs,
     ):

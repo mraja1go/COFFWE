@@ -256,7 +256,13 @@ class CattleModel:
     def _calve(self, dam: Animal, day: date) -> None:
         sex = "female" if self.rng.random() < 0.5 else "male"
         used = {a.name for a in self.herd.values()}
-        name = next(n for n in CALF_NAMES[sex] if n not in used)
+        # (a long run uses up the name list: then the names come round again, numbered)
+        names = CALF_NAMES[sex]
+        name = next((n for n in names if n not in used), None)
+        k = 2
+        while name is None:
+            name = next((f"{n} {k}" for n in names if f"{n} {k}" not in used), None)
+            k += 1
         code = f"C{len(self.herd) + 1:02d}"
         p = dam.params
         calf = Animal(
