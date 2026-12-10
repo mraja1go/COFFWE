@@ -482,7 +482,8 @@ class Forecaster:
         scout = pd.DataFrame(
             c.execute(
                 "SELECT split_part(tag, '-', 1), split_part(tag, '-', 2), rust_class, bored_of_30"
-                " FROM plant_observations WHERE day > %s AND day <= %s",
+                " FROM plant_observations WHERE day > %s AND day <= %s"
+                " AND source = 'person'",  # (the models learned from people's sample, M8)
                 (d14, day),
             ).fetchall(),
             columns=["block", "variety", "rust", "bored"],

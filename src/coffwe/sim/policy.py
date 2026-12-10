@@ -105,6 +105,12 @@ POLICIES: dict[str, tuple[str, str, object, str]] = {
     ),
     # --- pests & disease
     "ipm": ("Pests & disease", "Integrated pest management", True, "Scouting-based spraying"),
+    "scouting_mode": (
+        "Pests & disease",
+        "Scouting by",
+        "people",
+        "people, machines (a drone and a rover look at every bush weekly) or both (M8)",
+    ),
     "rust_threshold": (
         "Pests & disease",
         "Bordeaux when rusted leaves above",
@@ -188,6 +194,7 @@ POLICIES: dict[str, tuple[str, str, object, str]] = {
 }
 
 DEFAULTS = {k: v[2] for k, v in POLICIES.items()}
+CHOICES = {"scouting_mode": ("people", "machines", "both")}
 
 
 def validate(params: dict) -> dict:
@@ -202,6 +209,10 @@ def validate(params: dict) -> dict:
             v = type(d)(v)
         elif d is None:
             v = None if v in (None, "", 0) else int(v)
+        elif isinstance(d, str):
+            v = str(v).strip().lower()
+            if k in CHOICES and v not in CHOICES[k]:
+                raise ValueError(f"{k}: one of {', '.join(CHOICES[k])}")
         out[k] = v
     return out
 

@@ -66,7 +66,8 @@ def recommendations(db_url: str, day: date) -> list[dict]:
         # --- what the scouts saw in the last two weeks
         obs = c.execute(
             "SELECT tag, seen, rust_class, bored_of_30 FROM plant_observations"
-            " WHERE day > %s AND day <= %s",
+            " WHERE day > %s AND day <= %s"
+            " AND source IN ('person', 'rover')",  # (close-up grades; the drone screens, M8)
             (day - SCOUT_WINDOW, day),
         ).fetchall()
         by_block: dict[str, dict] = defaultdict(

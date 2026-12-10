@@ -132,6 +132,7 @@ NATURE_KINDS = {
     "weather_plan",
     "outbreak",
     "sensor_fault",  # M5: break a sensor or station on purpose (the live feed applies it)
+    "camera_fault",  # M8: a scouting machine's camera dirty or miscalibrated
 }
 # Orders that shape a whole day (irrigating, picking crews) run from the start of their
 # day; the rest (sprays, servicing, hive work, replanting...) at the next simulated hour.

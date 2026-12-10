@@ -510,7 +510,8 @@ def forecast_score(db_url: str, now: datetime, days: int = 90) -> dict:
             c.execute(
                 "SELECT day, split_part(tag, '-', 1) || '-' || split_part(tag, '-', 2),"
                 " avg((rust_class >= 2)::int)::float, avg(bored_of_30 / 30.0)::float"
-                " FROM plant_observations WHERE day >= %s GROUP BY 1, 2",
+                " FROM plant_observations WHERE day >= %s AND source IN ('person', 'rover')"
+                " GROUP BY 1, 2",
                 (since,),
             ).fetchall(),
             columns=["day", "unit", "rust", "bored"],
@@ -610,3 +611,90 @@ def forecast_score(db_url: str, now: datetime, days: int = 90) -> dict:
             row["events_truth"] = int(a[ok_t, 1].sum())
         out.append(row)
     return {"as_of": day.isoformat(), "days": days, "models": out}
+
+
+# --- M8: machine scouting --------------------------------------------------------------------
+
+
+def scouting_score(db_url: str, now: datetime, days: int = 30) -> dict:
+    """Machine scouting graded against the answer key (scout_labels): each machine's view,
+    what the processing made of it, and the per-plant twin against each bush's truth --
+    beside what the people's scouting alone would know."""
+    from zoneinfo import ZoneInfo
+
+    from coffwe.sim.scouting import RUST_CLASS_EDGES
+
+    ist = ZoneInfo("Asia/Kolkata")
+    since = now - timedelta(days=days)
+    e1, e2, e3 = RUST_CLASS_EDGES
+    grade = (
+        f"(CASE WHEN l.rust >= {e3} THEN 3 WHEN l.rust >= {e2} THEN 2"
+        f" WHEN l.rust >= {e1} THEN 1 ELSE 0 END)"
+    )
+    live_ok = "l.alive AND NOT d.dead"
+    flagged = "(coalesce(d.rust_class, 0) >= 1)::int"
+    out: dict = {"days": days, "devices": [], "processing": {}, "plants": None}
+    with psycopg.connect(db_url) as c:
+        for kind, n, match, exact, caught, false, borer_r in c.execute(
+            "SELECT d.kind, count(*),"
+            " avg((d.matched_tag = l.tag)::int) FILTER (WHERE d.matched_tag IS NOT NULL),"
+            f" avg((d.rust_class = {grade})::int)"
+            "  FILTER (WHERE d.rust_class IS NOT NULL AND l.alive),"
+            f" avg({flagged}) FILTER (WHERE {grade} >= 2 AND {live_ok}),"
+            f" avg({flagged}) FILTER (WHERE {grade} = 0 AND {live_ok}),"
+            " corr(d.bored_of_30 / 30.0, l.borer)"
+            " FROM plant_detections d JOIN scout_labels l USING (device, seq)"
+            " WHERE d.measured_at > %s GROUP BY 1 ORDER BY 1",
+            (since,),
+        ):
+            out["devices"].append(
+                {
+                    "kind": kind,
+                    "detections": n,
+                    "matched_right": match,
+                    "grade_exact": exact,
+                    "sick_caught": caught,
+                    "false_alarms": false,
+                    "borer_corr": borer_r,
+                }
+            )
+        out["processing"] = {
+            f"{k}:{s}": n
+            for k, s, n in c.execute(
+                "SELECT kind, coalesce(status, 'waiting'), count(*) FROM plant_detections"
+                " WHERE measured_at > %s GROUP BY 1, 2",
+                (since,),
+            )
+        }
+        tm = c.execute("SELECT max(time) FROM plant_state WHERE time <= %s", (now,)).fetchone()[0]
+        if tm is None:
+            return out
+        rows = c.execute(
+            f"SELECT {grade.replace('l.rust', 's.rust')}, t.p_rust2, t.rust_class, s.borer,"
+            " t.borer,"
+            " (SELECT o.rust_class FROM plant_observations o WHERE o.tag = s.tag"
+            "  AND o.source = 'person' AND o.rust_class IS NOT NULL AND o.day > %s"
+            "  ORDER BY o.day DESC LIMIT 1)"
+            " FROM plant_state s JOIN twin_plants t USING (tag)"
+            " WHERE s.time = %s AND s.status <> 'dead'",
+            ((tm.astimezone(ist) - timedelta(days=14)).date(), tm),
+        ).fetchall()
+    if not rows:
+        return out
+    a = np.array(
+        [[r[0], r[1], r[2], r[3], r[4], -1 if r[5] is None else r[5]] for r in rows], float
+    )
+    sick = a[:, 0] >= 2
+    out["plants"] = {
+        "as_of": tm.astimezone(ist).date().isoformat(),
+        "bushes": len(a),
+        "sick": int(sick.sum()),
+        "twin_found": float(np.mean(a[sick, 1] >= 0.5)) if sick.any() else None,
+        "twin_false": float(np.mean(a[~sick, 1] >= 0.5)) if (~sick).any() else None,
+        "twin_grade_mae": float(np.mean(np.abs(a[:, 2] - a[:, 0]))),
+        "twin_borer_mae": float(np.mean(np.abs(a[:, 4] - a[:, 3]))),
+        # what people's scouting alone knows: a recent person's grade of 2+, bush by bush
+        "people_found": float(np.mean(a[sick, 5] >= 2)) if sick.any() else None,
+        "people_seen": float(np.mean(a[:, 5] >= 0)),
+    }
+    return out

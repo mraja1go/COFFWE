@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     REAL,
+    BigInteger,
     CheckConstraint,
     DateTime,
     Enum,
@@ -1099,6 +1100,12 @@ class PlantObservation(Base):
     seen: Mapped[str] = mapped_column(String(16))
     rust_class: Mapped[int | None] = mapped_column(SmallInteger)
     bored_of_30: Mapped[int | None] = mapped_column(SmallInteger)
+    # M8: machine scouting -- who (person / drone / rover) and how sure; what else they saw
+    source: Mapped[str] = mapped_column(String(8), server_default="person")
+    confidence: Mapped[float | None]
+    ripe_of_50: Mapped[int | None] = mapped_column(SmallInteger)
+    defoliation: Mapped[float | None]
+    stress: Mapped[float | None]
 
 
 class EntityState(Base):
@@ -1433,3 +1440,63 @@ class PriceEntry(Base):
 
     code: Mapped[str] = mapped_column(String(32), primary_key=True)
     rupees: Mapped[float]
+
+
+class PlantDetection(Base):
+    """A scouting machine's raw detection at a bush, as it arrived over MQTT (M8): before the
+    twin's processing matched it to a plant, de-duplicated and calibrated it."""
+
+    __tablename__ = "plant_detections"
+
+    device: Mapped[str] = mapped_column(String(16), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    tag: Mapped[str | None] = mapped_column(String(16))
+    x: Mapped[float]
+    y: Mapped[float]
+    dead: Mapped[bool]
+    rust_class: Mapped[int | None] = mapped_column(SmallInteger)
+    defoliation: Mapped[float | None]
+    stress: Mapped[float | None]
+    ripe_share: Mapped[float | None]
+    bored_of_30: Mapped[int | None] = mapped_column(SmallInteger)
+    ripe_of_50: Mapped[int | None] = mapped_column(SmallInteger)
+    confidence: Mapped[float]
+    # what the twin's processing made of it
+    status: Mapped[str | None] = mapped_column(String(12))  # used / duplicate / unmatched / low
+    matched_tag: Mapped[str | None] = mapped_column(String(16))
+
+
+class ScoutLabel(Base):
+    """The truth behind each machine detection (M8): the answer key for grading the machines
+    and the processing. Written by the simulator; the twin never reads it."""
+
+    __tablename__ = "scout_labels"
+
+    device: Mapped[str] = mapped_column(String(16), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    tag: Mapped[str] = mapped_column(String(16))
+    alive: Mapped[bool]
+    rust: Mapped[float]
+    defoliation: Mapped[float]
+    borer: Mapped[float]
+    ripe_share: Mapped[float]
+
+
+class TwinPlant(Base):
+    """The twin's belief about each coffee bush (M8c): rust grade probabilities and borer,
+    from every observation (people, drone, rover) and the bush's neighbours. Latest only."""
+
+    __tablename__ = "twin_plants"
+
+    tag: Mapped[str] = mapped_column(String(16), primary_key=True)
+    updated_on: Mapped[date]
+    rust_class: Mapped[float]  # expected grade 0-3
+    p_rust2: Mapped[float]  # chance it's grade 2 or worse
+    rust_sure: Mapped[float]  # how sure (the largest grade probability)
+    borer: Mapped[float]  # expected share of berries bored
+    borer_sd: Mapped[float]
+    last_seen: Mapped[date | None]
+    seen_by: Mapped[str | None] = mapped_column(String(32))

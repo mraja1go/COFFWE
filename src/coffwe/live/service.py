@@ -31,6 +31,7 @@ from coffwe.sim.agents import AgentWorld
 from coffwe.sim.controls import SCENARIOS, ControlBook
 from coffwe.sim.db import LiveWriter
 from coffwe.sim.estate import IST_ZONE, OUTBREAKS, SPINUP_START, Estate
+from coffwe.sim.policy import CHOICES as POLICY_CHOICES
 from coffwe.sim.policy import POLICIES
 from coffwe.sim.policy import effective as effective_policy
 from coffwe.sim.policy import validate as validate_policy
@@ -157,6 +158,7 @@ class LiveEstate:
                 s.feed.sync_faults(s.estate)  # injected faults and technicians' repairs
                 s.feed.add_hour(*hour_truth(s.estate))
                 s.feed.add_tracks(s.estate)
+                s.feed.add_scout(s.estate)  # M8: the drone's and rover's uploads
         if s.feed is not None:
             due = s.feed.due(now)  # readings whose delivery time has come
             changes = s.feed.due_status(now)
@@ -218,7 +220,14 @@ class LiveEstate:
         groups: dict[str, list] = {}
         for key, (group, label, default, help_) in POLICIES.items():
             groups.setdefault(group, []).append(
-                {"key": key, "label": label, "default": default, "current": now[key], "help": help_}
+                {
+                    "key": key,
+                    "label": label,
+                    "default": default,
+                    "current": now[key],
+                    "help": help_,
+                    "choices": POLICY_CHOICES.get(key),
+                }
             )
         return [{"group": g, "items": items} for g, items in groups.items()]
 
@@ -251,6 +260,46 @@ class LiveEstate:
                         "day": a.day,
                     }
                 )
+            # the scouting machines (M8): their route, from where they looked at bushes
+            fleet = getattr(self.s.estate, "fleet", None)
+            if fleet is not None and fleet.detections:
+                tz = now.tzinfo
+                lo = datetime.fromtimestamp(t0 / 1000, tz)
+                hi = datetime.fromtimestamp(t1 / 1000, tz)
+                for code, dev in fleet.devices.items():
+                    pts = []
+                    for d in reversed(fleet.detections):
+                        if d["measured_at"] < lo:
+                            break
+                        if d["device"] == code and d["measured_at"] <= hi:
+                            pts.append(d)
+                    pts.reverse()
+                    step = max(1, len(pts) // 120)
+                    track = [
+                        [
+                            int(d["measured_at"].timestamp() * 1000),
+                            d["x"],
+                            d["y"],
+                            "surveying" if dev.kind == "drone" else "scouting",
+                        ]
+                        for d in pts[::step]
+                    ]
+                    if track:
+                        out.append(
+                            {
+                                "key": f"asset:{code}",
+                                "kind": dev.kind,
+                                "code": code,
+                                "role": dev.kind,
+                                "activity": track[-1][3],
+                                "carrying_kg": 0,
+                                "x": track[-1][1],
+                                "y": track[-1][2],
+                                "visible": True,
+                                "track": track,
+                                "day": {"status": dev.status, "camera": dev.camera},
+                            }
+                        )
             # blocks being irrigated right now (the valve and flow-meter records)
             e = self.s.estate
             plan = e._ctx.plan if e._ctx is not None else None
@@ -385,6 +434,16 @@ def validate_control(kind: str, params: dict, start: datetime, end: datetime | N
         end = end or start + timedelta(days=SCENARIOS[name][2])
     if kind == "sensor_fault":
         params = validate_sensor_fault(params)
+    if kind == "camera_fault":
+        from coffwe.sim.scouting import DEVICES
+
+        if params.get("device") not in DEVICES or params.get("fault") not in (
+            "dirty",
+            "miscalibrated",
+        ):
+            raise ValueError(
+                "camera fault: device DRONE-01 or ROVER-01, fault dirty or miscalibrated"
+            )
     if kind == "outbreak" and params.get("pest") not in OUTBREAKS:
         raise ValueError(f"unknown pest or disease {params.get('pest')!r}")
     if kind == "policy":

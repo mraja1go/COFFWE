@@ -122,6 +122,7 @@ def write_truth(estate: Estate, store: TruthStore, end: date) -> None:
         ("pest_daily", pests.daily, "day"),
         ("trap_counts", pests.trap_counts, "day"),
         ("ipm_log", manager.ipm_log, "day"),
+        ("scout_detections", estate.fleet.detections, "measured_at"),
         ("asset_daily", machines.daily, "day"),
         ("asset_events", machines.events, "day"),
         ("organics_log", organics.log, "day"),
@@ -176,6 +177,7 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         write_m6_records,
         write_machines,
         write_produce,
+        write_scout,
         write_soil_tests,
     )
 
@@ -200,6 +202,7 @@ def write_database(estate: Estate, end: date, session_factory=None) -> dict[str,
         counts |= write_produce(session, estate.produce)
         counts |= write_hive_feedings(session, estate.bees, lambda d: d >= EVENTS_START)
         counts |= write_m6_records(session, estate, lambda d: d >= EVENTS_START)
+        counts |= write_scout(session, estate, lambda d: d >= EVENTS_START, detections=True)
         set_estate_clock(session, datetime.combine(end, time(0, 0), tzinfo=IST_ZONE))
         session.commit()
     return counts

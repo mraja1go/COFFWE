@@ -551,7 +551,7 @@ let healthDay = null;
 const mode = () => $("show").value; // natural | truth | known
 
 async function loadHealth() {
-  const view = mode() === "known" ? "known" : "truth";
+  const view = ["known", "twin"].includes(mode()) ? mode() : "truth";
   H = await (await fetch(`/api/health?view=${view}`)).json();
   plantStatus.clear();
   H.plants.tags.forEach((t, k) => plantStatus.set(t, [H.statuses[H.plants.status[k]], H.plants.health[k], H.plants.obs_age_days ? H.plants.obs_age_days[k] : null]));
@@ -645,6 +645,14 @@ function renderHealth(d) {
     h += `<h4>Health · known to the estate</h4>` + (k.status === "unknown"
       ? `<p class="note">Not scouted yet — the estate doesn't know how this bush is doing.</p>`
       : table({ status: chip(k.status), "last seen": `${k.observed_on} (${k.days_ago} days ago)` }));
+    if (hh.twin) { // M8c: what the twin believes about this bush
+      const w = hh.twin;
+      h += `<h4>Twin's belief <span class="muted small">(per bush, ${w.as_of})</span></h4>${table({
+        "rust grade": `${Number(w.rust_grade).toFixed(1)} of 3 <span class="muted">(sure ${pct(w.sure)})</span>`,
+        "chance of grade 2+": pct(w.p_rust2),
+        "berries bored": `${pct(w.borer)} <span class="muted">± ${pct(2 * w.borer_sd)}</span>`,
+        "last seen": w.last_seen ? `${w.last_seen} by ${w.seen_by}` : "not yet" })}`;
+    }
     if (hh.observations.length) {
       h += `<h4>Scouting records</h4>${table(Object.fromEntries(hh.observations.slice(0, 5).map((o) => [o.day,
         `${o.observer} · ${o.seen}${o.rust_class !== null ? ` · rust ${["none", "light", "moderate", "severe"][o.rust_class]}` : ""}${o.bored_of_30 !== null ? ` · ${o.bored_of_30}/30 bored` : ""}`])))}`;
@@ -1085,7 +1093,8 @@ $("show").addEventListener("change", () => {
   if (lastShow !== "natural" && mode() === "natural") setTrees(true);
   lastShow = mode();
   const was = H && H.view;
-  if ((mode() === "known") !== (was === "known")) loadHealth(); else paintHealth();
+  const want = ["known", "twin"].includes(mode()) ? mode() : "truth";
+  if (want !== was) loadHealth(); else paintHealth();
 });
 $("canopy").addEventListener("change", (e) => {
   for (const m of canopy) m.visible = e.target.checked;
@@ -1301,7 +1310,8 @@ async function loadPolicies() {
       const row = el("div", { className: "pol" });
       const cur = it.current;
       let input;
-      if (typeof it.default === "boolean") input = `<input type="checkbox" data-key="${it.key}" ${cur ? "checked" : ""}>`;
+      if (it.choices) input = `<select data-key="${it.key}" data-choice="1">${it.choices.map((c) => `<option ${c === cur ? "selected" : ""}>${c}</option>`).join("")}</select>`;
+      else if (typeof it.default === "boolean") input = `<input type="checkbox" data-key="${it.key}" ${cur ? "checked" : ""}>`;
       else if (typeof it.default === "number" || it.default === null) input = `<input type="number" step="any" data-key="${it.key}" value="${cur ?? ""}" placeholder="—">`;
       else input = `<input type="text" data-key="${it.key}" value='${JSON.stringify(cur)}'>`;
       const changed = JSON.stringify(cur) !== JSON.stringify(it.default) ? " <span class='tag'>changed</span>" : "";
@@ -1313,7 +1323,7 @@ async function loadPolicies() {
       const params = {};
       for (const inp of sec.querySelectorAll("[data-key]")) {
         const it = g.items.find((x) => x.key === inp.dataset.key);
-        let v = inp.type === "checkbox" ? inp.checked : inp.type === "number" ? (inp.value === "" ? null : Number(inp.value)) : JSON.parse(inp.value);
+        let v = inp.dataset.choice ? inp.value : inp.type === "checkbox" ? inp.checked : inp.type === "number" ? (inp.value === "" ? null : Number(inp.value)) : JSON.parse(inp.value);
         if (JSON.stringify(v) !== JSON.stringify(it.current)) params[it.key] = v;
       }
       if (!Object.keys(params).length) throw new Error("Nothing changed in this group.");
@@ -1538,6 +1548,8 @@ function animateAgents(nowMs) {
       if (act.startsWith("spraying")) sprayers.push(obj.position);
     } else if (a.kind === "cow") {
       obj.rotation.z = act === "grazing" ? -0.22 : 0;
+    } else if (a.kind === "drone") {
+      obj.position.y += 12 + 0.3 * wave; // surveying from above the canopy
     }
     const ei = entIndex.get(key);
     if (ei !== undefined) { E.x[ei] = p.x; E.y[ei] = p.y; E.z[ei] = z; }
@@ -1778,7 +1790,7 @@ function showTwinTab(name) {
   else if (name === "stores") renderStores();
   else if (name === "forecasts") renderForecasts();
   else if (name === "board") renderBoard();
-  else { renderTwinDrawer(); renderDiagnosisScore(); }
+  else { renderTwinDrawer(); renderDiagnosisScore(); renderScoutScore(); }
 }
 document.querySelectorAll("#twin .tabs button").forEach((b) => b.addEventListener("click", () => showTwinTab(b.dataset.ttab)));
 $("recon-mismatch").addEventListener("change", renderRecon);
@@ -2018,12 +2030,14 @@ const WI_KPI = [
   ["Harvest & losses", [["cherry_picked_kg", "coffee cherry picked", "kg", 0], ["cherry_fallen_kg", "cherry fallen (lost)", "kg", 0], ["borer_loss_kg", "lost to the borer", "kg", 0],
     ["pepper_dry_kg", "pepper (dry)", "kg", 0], ["areca_dry_kg", "areca (dry)", "kg", 0], ["honey_kg", "honey", "kg", 1], ["milk_l", "milk", "L", 0]]],
   ["Costs & resources", [["water_pumped_m3", "water pumped", "m³", 0], ["reservoir_end_m3", "reservoir at the end", "m³", 0], ["irrigation_mm", "irrigation given", "mm", 0],
-    ["fertilizer_kg", "fertilizer used", "kg", 0], ["biocontrol_kg", "sprays used", "kg", 1], ["diesel_l", "diesel", "L", 0], ["labour_days", "labour", "worker-days", 0]]],
+    ["fertilizer_kg", "fertilizer used", "kg", 0], ["biocontrol_kg", "sprays used", "kg", 1], ["diesel_l", "diesel", "L", 0], ["labour_days", "labour", "worker-days", 0],
+    ["scouting_person_days", "scouting by people", "person-days", 0], ["drone_days", "drone flying days", "days", 0], ["rover_days", "rover working days", "days", 0]]],
   ["Risks", [["stress_block_days", "drought-stressed block-days", "", 0], ["peak_rust", "peak rust (share of leaves)", "", 3], ["peak_borer", "peak borer (share of berries)", "", 3],
-    ["machine_down_days", "machine-days broken down", "", 0], ["hive_low_days", "hive-days nearly out of stores", "", 0]]],
+    ["machine_down_days", "machine-days broken down", "", 0], ["hive_low_days", "hive-days nearly out of stores", "", 0],
+    ["sick_known_share", "rust-sick bushes known to the estate", "share", 2]]],
   ["Money", [["revenue_rs", "revenue", "₹", 0], ["costs_rs", "costs", "₹", 0], ["profit_rs", "profit", "₹", 0], ["lost_crop_rs", "value of the crop lost", "₹", 0]]],
 ];
-const WI_BETTER_LOW = new Set(["cherry_fallen_kg", "borer_loss_kg", "water_pumped_m3", "irrigation_mm", "fertilizer_kg", "biocontrol_kg", "diesel_l", "labour_days",
+const WI_BETTER_LOW = new Set(["scouting_person_days", "drone_days", "rover_days", "cherry_fallen_kg", "borer_loss_kg", "water_pumped_m3", "irrigation_mm", "fertilizer_kg", "biocontrol_kg", "diesel_l", "labour_days",
   "stress_block_days", "peak_rust", "peak_borer", "machine_down_days", "hive_low_days", "costs_rs", "lost_crop_rs"]);
 
 async function loadWhatIf() {
@@ -2185,4 +2199,29 @@ async function loadPrices() {
     const r = await fetch("/api/whatif/prices", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.ok) loadPrices();
   });
+}
+
+
+// --- M8: machine scouting -------------------------------------------------------------------
+
+$("cf-go").addEventListener("click", () => act(() => post("/api/estate/controls", {
+  kind: "camera_fault", params: { device: $("cf-device").value, fault: $("cf-fault").value }, days: Number($("cf-days").value),
+})));
+
+async function renderScoutScore() {
+  const d = await (await fetch("/api/twin/scouting")).json();
+  const p100 = (v) => (v == null ? "—" : `${Math.round(100 * v)}%`);
+  let h = "";
+  if (d.devices.length) {
+    h += `<table class="score"><tr><th>Machine</th><th>Detections</th><th>Matched to the right bush</th><th>Rust grade exact</th><th>Sick bushes flagged</th><th>False alarms</th></tr>` +
+      d.devices.map((x) => `<tr><td>${x.kind}</td><td class="v">${x.detections.toLocaleString("en-IN")}</td><td class="v">${p100(x.matched_right)}</td><td class="v">${p100(x.grade_exact)}</td><td class="v">${p100(x.sick_caught)}</td><td class="v">${p100(x.false_alarms)}</td></tr>`).join("") + `</table>`;
+    const pr = Object.entries(d.processing).map(([k, n]) => `${k.replace(":", " · ")} ${n.toLocaleString("en-IN")}`).join(" · ");
+    h += `<p class="note">Last ${d.days} days. Processing: ${pr}. <i>low</i> = a rust grade too unsure to use (mostly the drone under heavy shade); the bush still counts as seen.</p>`;
+  } else h += "<p class='note'>No machine detections yet: set Manage → Policies → Scouting by to <b>machines</b> or <b>both</b>.</p>";
+  const pl = d.plants;
+  if (pl) h += `<table class="score"><tr><th>Every coffee bush (${pl.as_of})</th><th>Sick (grade 2+) found</th><th>False alarms</th></tr>
+    <tr><td>The twin's belief (all observations)</td><td class="v"><b>${p100(pl.twin_found)}</b></td><td class="v">${p100(pl.twin_false)}</td></tr>
+    <tr><td>People's scouting alone (a recent grade of 2+)</td><td class="v">${p100(pl.people_found)}</td><td class="v">—</td></tr></table>
+    <p class="note">${pl.sick.toLocaleString("en-IN")} of ${pl.bushes.toLocaleString("en-IN")} bushes are at grade 2+. The twin's grade is off by ${Number(pl.twin_grade_mae).toFixed(2)} on average; people saw ${p100(pl.people_seen)} of the bushes in the last two weeks.</p>`;
+  $("scout-score").innerHTML = h;
 }

@@ -7,7 +7,7 @@ The simulator works with business codes ("B4", "AR", "W016", "DIESEL"); this mod
 is the one place that translates them into database ids.
 """
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import insert, select, update
@@ -630,6 +630,53 @@ def write_m6_records(session: Session, estate, wanted) -> dict[str, int]:
     return counts
 
 
+def write_scout(session: Session, estate, wanted, detections: bool = False) -> dict[str, int]:
+    """M8: the truth behind each machine detection (scout_labels, the answer key); and, for a
+    batch run that has no MQTT, the detections themselves as if they'd arrived (an hour on)."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from coffwe.db.models import PlantDetection, ScoutLabel
+
+    fleet = getattr(estate, "fleet", None)
+    rows = [d for d in (fleet.detections if fleet else []) if wanted(d["measured_at"].date())]
+    labels = [
+        {
+            "device": d["device"],
+            "seq": d["id"],
+            "tag": d["true_tag"],
+            "alive": d["true_alive"],
+            "rust": d["true_rust"],
+            "defoliation": d["true_defol"],
+            "borer": d["true_borer"],
+            "ripe_share": d["true_ripe_share"],
+        }
+        for d in rows
+    ]
+    for i in range(0, len(labels), 5000):
+        session.execute(pg_insert(ScoutLabel).values(labels[i : i + 5000]).on_conflict_do_nothing())
+    out = {"scout_labels": len(labels)}
+    if detections:
+        from coffwe.live.feed import SCOUT_FIELDS
+
+        det = [
+            {
+                "device": d["device"],
+                "seq": d["id"],
+                "kind": d["kind"],
+                "measured_at": d["measured_at"],
+                "received_at": d["measured_at"] + timedelta(hours=1),
+            }
+            | {k: d.get(k) for k in SCOUT_FIELDS}
+            for d in rows
+        ]
+        for i in range(0, len(det), 5000):
+            session.execute(
+                pg_insert(PlantDetection).values(det[i : i + 5000]).on_conflict_do_nothing()
+            )
+        out["plant_detections"] = len(det)
+    return out
+
+
 def _day(v) -> date:
     return v.date() if hasattr(v, "date") and callable(v.date) else v
 
@@ -687,6 +734,7 @@ class LiveWriter:
         counts |= write_sensor_jobs(session, getattr(estate, "sensor_jobs", None) or [], day)
         counts |= write_hive_feedings(session, estate.bees, lambda d: d == day)
         counts |= write_m6_records(session, estate, lambda d: d == day)
+        counts |= write_scout(session, estate, lambda d: d == day)
         # lots harvested today, or that moved on today (dried, stored, dispatched)
         counts |= write_produce(
             session,

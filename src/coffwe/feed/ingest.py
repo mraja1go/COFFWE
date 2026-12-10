@@ -92,6 +92,14 @@ class Catalog:
         return cls(sensors, {c: i for c, i, _ in rows}, {i: s for _, i, s in rows})
 
 
+INSERT_SCOUTS = (
+    "INSERT INTO plant_detections (device, seq, kind, measured_at, received_at, tag, x, y, dead,"
+    " rust_class, defoliation, stress, ripe_share, bored_of_30, ripe_of_50, confidence)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT DO NOTHING"
+)
+
+
 @dataclass
 class Batch:
     cols: list[list] = field(default_factory=lambda: [[] for _ in range(8)])
@@ -99,9 +107,16 @@ class Batch:
     statuses: list[tuple[int, datetime, str]] = field(default_factory=list)
     rejects: list[tuple[datetime, str, str, str]] = field(default_factory=list)
     tracks: list[tuple] = field(default_factory=list)  # tracker pings (badges, GPS)
+    scouts: list[tuple] = field(default_factory=list)  # scouting machines' detections (M8)
 
     def __len__(self) -> int:
-        return len(self.cols[0]) + len(self.statuses) + len(self.rejects) + len(self.tracks)
+        return (
+            len(self.cols[0])
+            + len(self.statuses)
+            + len(self.rejects)
+            + len(self.tracks)
+            + len(self.scouts)
+        )
 
 
 def classify(reading, info: SensorInfo, received_at: datetime) -> tuple[str, bool]:
@@ -154,6 +169,8 @@ class Ingestor:
             self._status(topic, parts[3], payload)
         elif len(parts) == 5 and parts[4] == "track":
             self._track(topic, payload)
+        elif len(parts) == 5 and parts[4] == "scout":
+            self._scout(topic, payload)
         elif len(parts) == 5 and parts[4] not in ("clock",):
             self._reading(topic, payload)
         # cmd topics and clock/set are not ingestion's business
@@ -188,6 +205,38 @@ class Ingestor:
             (p.measured_at, p.device, p.entity, received, p.zone, p.x, p.y, p.battery_v)
         )
         self.stats["tracks"] = self.stats.get("tracks", 0) + 1
+
+    def _scout(self, topic: str, payload: bytes) -> None:
+        from coffwe.feed.schema import ScoutBatch
+
+        try:
+            b = ScoutBatch.model_validate_json(payload)
+        except ValidationError as err:
+            self._reject(topic, payload[:2000], f"schema: {err.errors()[0]['msg']}")
+            return
+        received = self.now(b.sent_at)
+        for d in b.detections:
+            self._batch.scouts.append(
+                (
+                    b.device,
+                    d.seq,
+                    b.kind,
+                    d.measured_at,
+                    max(received, d.measured_at),
+                    d.tag,
+                    d.x,
+                    d.y,
+                    d.dead,
+                    d.rust_class,
+                    d.defoliation,
+                    d.stress,
+                    d.ripe_share,
+                    d.bored_of_30,
+                    d.ripe_of_50,
+                    d.confidence,
+                )
+            )
+        self.stats["scout_detections"] = self.stats.get("scout_detections", 0) + len(b.detections)
 
     def _reading(self, topic: str, payload: bytes) -> None:
         try:
@@ -257,6 +306,9 @@ class Ingestor:
                         " ON CONFLICT DO NOTHING",
                         batch.tracks,
                     )
+            if batch.scouts:
+                async with conn.cursor() as cur:
+                    await cur.executemany(INSERT_SCOUTS, batch.scouts)
             if batch.rejects:
                 async with conn.cursor() as cur:
                     await cur.executemany(

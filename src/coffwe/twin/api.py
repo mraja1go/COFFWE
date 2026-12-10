@@ -342,6 +342,14 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         except (KeyError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.get("/api/twin/scouting")
+    async def twin_scouting(days: int = 30):
+        """Machine scouting graded against the answer key, and the per-plant twin (M8)."""
+        from coffwe.twin.views import scouting_score
+
+        now = await asyncio.to_thread(service.estate_now)
+        return await asyncio.to_thread(scouting_score, db_url, now, min(max(days, 7), 120))
+
     @app.get("/api/twin/diagnosis")
     async def diagnosis_score():
         """The twin's sensor and station alerts graded against the live answer key."""

@@ -34,7 +34,9 @@ from coffwe.twin.diagnosis import Diagnoser, Reading
 from coffwe.twin.forecasts import Forecaster
 from coffwe.twin.inventory import InventoryAlerts
 from coffwe.twin.livestock import LivestockFilter
+from coffwe.twin.plantwin import PlantTwin
 from coffwe.twin.reconcile import reconcile_day
+from coffwe.twin.scoutproc import ScoutProcessor
 from coffwe.twin.service import model_fingerprint
 from coffwe.twin.soilwater import SoilWaterFilter
 
@@ -48,6 +50,8 @@ ESTIMATORS = (
     "alerts.py",
     "inventory.py",
     "forecasts.py",
+    "scoutproc.py",
+    "plantwin.py",
     "runner.py",
 )
 BLOOM_DAYS = 4  # coffee flowers stay open (and full of nectar) ~3-4 days
@@ -96,6 +100,8 @@ class TwinState:
     entity_alerts: EntityAlerts = field(default_factory=EntityAlerts)
     inventory_alerts: InventoryAlerts = field(default_factory=InventoryAlerts)
     forecaster: Forecaster = field(default_factory=Forecaster)  # M6: the models, nightly
+    scouts: ScoutProcessor = field(default_factory=ScoutProcessor)  # M8: machine detections
+    plants: PlantTwin = field(default_factory=PlantTwin)  # M8c: every coffee bush
     diag_seen: datetime | None = None  # readings that arrived up to here have been looked at
     stats: dict = field(default_factory=lambda: {"hours": 0, "rows": 0, "events": 0})
 
@@ -316,6 +322,10 @@ class TwinRunner:
             if sensor.endswith("-soil_moisture") and j["job"] in ("recalibrate", "replace"):
                 s.soil.reset_bias(sensor.split("-")[1])
         s.diag_seen = cut
+        sp = getattr(s, "scouts", None)
+        if sp is None:
+            sp = s.scouts = ScoutProcessor()
+        sp.process(c, cut)  # M8: the drone's and rover's detections, matched and calibrated
         return s.diag.quarantined()
 
     def _write_alerts(self, c: psycopg.Connection, book) -> None:
@@ -381,6 +391,10 @@ class TwinRunner:
         self._write_alerts(c, s.entity_alerts)
         s.inventory_alerts.daily(c, day, s.crop)  # M5c
         self._write_alerts(c, s.inventory_alerts)
+        pt = getattr(s, "plants", None)
+        if pt is None:
+            pt = s.plants = PlantTwin()
+        pt.daily(c, day)  # M8c: every bush's rust and borer, from all the observations
         # M6: tonight's forecasts (models trained on simulated seasons), and their alerts
         f = getattr(s, "forecaster", None)
         if f is None:

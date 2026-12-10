@@ -58,6 +58,7 @@ from coffwe.sim.policy import DEFAULTS as POLICY_DEFAULTS
 from coffwe.sim.policy import effective as effective_policy
 from coffwe.sim.produce import Produce
 from coffwe.sim.rng import stream
+from coffwe.sim.scouting import ScoutFleet
 from coffwe.sim.weather import generate_weather_for_seed
 from coffwe.sim.wildlife import WildlifeModel
 
@@ -155,6 +156,7 @@ class Estate:
         self.harvest = HarvestModel(stream(seed, "harvest"), ledger_from=EVENTS_START)
         self.pests = PestModel(stream(seed, "pests"), self.coffee)
         self.plants = PlantLayer(stream(seed, "plants"), EVENTS_START)  # every bush, vine, tree
+        self.fleet = ScoutFleet(seed, self.plants)  # the drone and rover (M8; off by default)
         self.manager = BaselineManagement(ipm_enabled=ipm)
         self.scouting = stream(seed, "scouting")  # sampling noise in the keeper's pest counts
         self.crop_records = CropRecords(seed)  # blossom diary, crop counts, ripeness, register
@@ -224,6 +226,21 @@ class Estate:
                 wx = mod.apply(wx, self.hour)
         self._day_weather.append(wx)
         self.weather_hours.append(wx)
+        if getattr(self, "fleet", None) is None:  # (a checkpoint from before M8)
+            self.fleet = ScoutFleet(self.seed, self.plants)
+        mode = (
+            self.manager.pol.get("scouting_mode", "people")
+            if getattr(self.manager, "pol", None)
+            else "people"
+        )
+        if self.controls is not None:  # broken cameras (a Nature control, M8)
+            faults = {
+                c.params["device"]: c.params["fault"]
+                for c in self.controls.active(self.now, {"camera_fault"})
+            }
+            for code, dev in self.fleet.devices.items():
+                dev.camera = faults.get(code, "ok")
+        self.fleet.hour(self.now, wx, self.plants, self.plants._shade(), mode)
         hr = self.soil.step(
             rain=wx["rainfall"],
             air_temp=wx["air_temperature"],
@@ -250,6 +267,7 @@ class Estate:
         for model in (self.manager, self.harvest, self.machines, self.bees):
             if model is not None:
                 model.pol = pol  # the rules each decides by today
+        self.plants.human_scouts = pol.get("scouting_mode", "people") != "machines"
         caps = self.machines.capabilities(day)  # which machines work today
         plan = self.manager.irrigation_for(day, self.coffee)
         extra, picks = self._dawn_orders(day, pol)
@@ -815,6 +833,8 @@ class Estate:
         self.manager.ipm_log = keep(self.manager.ipm_log, "day")
         self.forecast.issued = keep(self.forecast.issued, "issued_on")
         self.answer_key = keep(self.answer_key, "day")
+        if getattr(self, "fleet", None) is not None:
+            self.fleet.detections = keep(self.fleet.detections, "measured_at")
         m = self.machines
         m.daily, m.events = keep(m.daily, "day"), keep(m.events, "day")
         m.spares_used = [s for s in m.spares_used if s[0] >= before]

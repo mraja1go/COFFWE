@@ -116,7 +116,26 @@ def worker_position(code: str, location: str, day: date) -> tuple[float, float] 
 
 def health_payload(db_url: str, day: date, view: str) -> dict:
     with psycopg.connect(db_url) as c:
-        if view == "known":
+        if view == "twin":  # M8c: the per-plant twin's belief, coffee only
+            rows = c.execute(
+                "SELECT tag, p_rust2, rust_class, borer, last_seen FROM twin_plants"
+            ).fetchall()
+            tags = [r[0] for r in rows]
+            status = [
+                CODE[
+                    "severe rust"
+                    if g >= 2.5
+                    else "rust"
+                    if p2 >= 0.5
+                    else "borer"
+                    if b >= 0.08
+                    else "healthy"
+                ]
+                for _, p2, g, b, _ in rows
+            ]
+            health = [round(1 - 0.5 * p2, 2) for _, p2, _, _, _ in rows]
+            age = [(day - s).days if s else None for *_, s in rows]
+        elif view == "known":
             known = plants_known(c, day)
             tags = list(known)
             status = [CODE[known[t][0]] for t in tags]
@@ -208,6 +227,28 @@ def entity_health(db_url: str, key: str, day: date) -> dict:
                 }
             else:
                 out["known"] = {"status": "unknown", "health": None}
+            tw = c.execute(
+                "SELECT rust_class, p_rust2, rust_sure, borer, borer_sd, last_seen, seen_by,"
+                " updated_on FROM twin_plants WHERE tag = %s",
+                (code,),
+            ).fetchone()
+            if tw:  # M8c: the per-plant twin
+                out["twin"] = dict(
+                    zip(
+                        (
+                            "rust_grade",
+                            "p_rust2",
+                            "sure",
+                            "borer",
+                            "borer_sd",
+                            "last_seen",
+                            "seen_by",
+                            "as_of",
+                        ),
+                        tw,
+                        strict=True,
+                    )
+                )
         else:
             hist = c.execute(
                 "SELECT time, status, health, detail FROM entity_state WHERE entity = %s"

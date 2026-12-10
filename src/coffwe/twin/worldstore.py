@@ -18,7 +18,7 @@ from coffwe.estate_data import BLOCKS
 from coffwe.twin import world as W
 from coffwe.twin.placement import BUILDINGS, PILOT_BLOCKS, place_all
 
-LAYOUT_VERSION = "estate-1"
+LAYOUT_VERSION = "estate-2"  # (M8: the scouting drone and rover)
 
 # land classes in the terrain grid (>= 0: index into the block list)
 OUTSIDE, ESTATE_GROUND, RESERVOIR = -1, -2, -3

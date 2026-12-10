@@ -348,6 +348,30 @@ def place_core_and_livestock() -> list[Entity]:
             )
         )
 
+    # the scouting fleet (M8): the drone on its pad by the store, the rover beside it
+    sx0, sy0, sw0, sd0, _, _ = layout["STORE"]
+    for k, (code, name, kind) in enumerate(
+        (
+            ("DRONE-01", "Scouting drone (RGB + multispectral)", "scouting_drone"),
+            ("ROVER-01", "Scouting rover (row cameras)", "scouting_rover"),
+        )
+    ):
+        x, y = sx0 + sw0 / 2 + 4.0, sy0 - sd0 / 2 + 3.0 + 4.0 * k
+        ents.append(
+            Entity(
+                f"asset:{code}",
+                "asset",
+                code,
+                name,
+                "CORE",
+                "Machines · scouting",
+                float(x),
+                float(y),
+                z(x, y),
+                {"asset_type": kind, "actuatable": True, "site": "STORE"},
+            )
+        )
+
     # cattle: in the shed and its paddock; calves beside their mothers
     sx, sy, sw, sd, _, _ = layout["COWSHED"]
     pos = {}

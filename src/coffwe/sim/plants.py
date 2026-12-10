@@ -302,7 +302,8 @@ class PlantLayer:
         self._areca(day, rain_mm)
         self._stem_borer(day, self._shade())
         if day.weekday() == SCOUT_DAY and day >= self.start:
-            self._scout(day)
+            if getattr(self, "human_scouts", True):  # (scouting by machines only: no walk)
+                self._scout(day)
             self._trace_stem_borer(day)
         self._pickers_report(day, picked_blocks)
         if day.weekday() == SNAPSHOT_DAY:

@@ -270,6 +270,48 @@ class LiveFeed:
                 heapq.heappush(self.queue, (msg["delivered_at"], self.counter, msg))
                 self.stats["tracks"] = self.stats.get("tracks", 0) + 1
 
+    def add_scout(self, estate) -> None:
+        """Schedule the scouting machines' uploads for what they saw this hour (M8): the
+        drone uploads at its base after landing (end of the hour, +10 min); the rover sends
+        hourly over the radio, but one hour in ten it's out of range and holds them."""
+        fleet = getattr(estate, "fleet", None)
+        if fleet is None or not fleet.detections:
+            return
+        last = getattr(self, "scout_seen", 0)
+        new = []
+        for d in reversed(fleet.detections):  # (the newest are at the end)
+            if d["id"] <= last:
+                break
+            new.append(d)
+        if not new:
+            return
+        new.reverse()
+        self.scout_seen = new[-1]["id"]
+        rng = getattr(self, "scout_rng", None) or stream(0, "live-scout-uplink")
+        self.scout_rng = rng
+        by: dict = {}
+        for d in new:
+            by.setdefault((d["device"], d["kind"]), []).append(d)
+        for (device, kind), ds in by.items():
+            end = max(d["measured_at"] for d in ds).replace(minute=0, second=0) + timedelta(hours=1)
+            if kind == "drone":
+                at = end + timedelta(minutes=10)
+            else:
+                at = end + timedelta(minutes=int(rng.integers(1, 6)))
+                if rng.random() < 0.1:  # out of range: sent with the next hour's
+                    at += timedelta(hours=1)
+            for i in range(0, len(ds), 2000):
+                msg = {
+                    "type": "scout",
+                    "device": device,
+                    "kind": kind,
+                    "delivered_at": at,
+                    "detections": [_scout_payload(d) for d in ds[i : i + 2000]],
+                }
+                self.counter += 1
+                heapq.heappush(self.queue, (at, self.counter, msg))
+                self.stats["scout_uploads"] = self.stats.get("scout_uploads", 0) + 1
+
     def due(self, now: datetime) -> list[dict]:
         """Messages whose delivery time the clock has reached, in delivery order."""
         out = []
@@ -281,6 +323,26 @@ class LiveFeed:
         out = [(st, state) for t, st, state in self.status if t <= now]
         self.status = [x for x in self.status if x[0] > now]
         return out
+
+
+SCOUT_FIELDS = (
+    "tag",
+    "x",
+    "y",
+    "dead",
+    "rust_class",
+    "defoliation",
+    "stress",
+    "ripe_share",
+    "bored_of_30",
+    "ripe_of_50",
+    "confidence",
+)
+
+
+def _scout_payload(d: dict) -> dict:
+    """What leaves the device: the detection, never its answer key (the true_* fields)."""
+    return {"seq": d["id"], "measured_at": d["measured_at"]} | {k: d.get(k) for k in SCOUT_FIELDS}
 
 
 class MqttOut:
@@ -302,6 +364,8 @@ class MqttOut:
             self.clients[st] = c
         self.trackers = new_client("live-trackers", user, pw)
         connect(self.trackers, cfg.host, cfg.port)
+        self.scouts = new_client("live-scouts", user, pw)  # the drone's base, the rover's radio
+        connect(self.scouts, cfg.host, cfg.port)
         admin, apw = cfg.credentials("admin")
         self.admin = new_client("live-estate-clock", admin, apw)
         connect(self.admin, cfg.host, cfg.port)
@@ -310,6 +374,19 @@ class MqttOut:
         from coffwe.feed.schema import Reading, TrackPing, reading_topic, track_topic
 
         for m in messages:
+            if m.get("type") == "scout":  # a scouting machine's upload (M8)
+                from coffwe.feed.schema import ScoutBatch, scout_topic
+
+                batch = ScoutBatch(
+                    device=m["device"],
+                    kind=m["kind"],
+                    sent_at=m["delivered_at"],
+                    detections=m["detections"],
+                )
+                self.scouts.publish(
+                    scout_topic("CORE", m["device"]), batch.model_dump_json(), qos=1
+                )
+                continue
             if m.get("type") == "track":  # a tracker ping, relayed by its gateway
                 site = m["zone"] or "CORE"
                 gateway = f"GW-{m['zone']}" if m["zone"] else m["device"]

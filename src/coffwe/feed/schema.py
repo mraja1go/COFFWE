@@ -47,6 +47,41 @@ class TrackPing(BaseModel):
     battery_v: float | None = Field(default=None, ge=0, le=16)  # vehicle GPS: the 12 V supply
 
 
+class ScoutDetection(BaseModel):
+    """What a scouting machine's on-board model saw at one bush (M8). The drone can't read
+    tags (tag None: it gives a GPS position); the rover reads them."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    seq: int = Field(ge=0)  # the device's own counter
+    measured_at: AwareDatetime
+    tag: str | None = Field(default=None, max_length=16)
+    x: float
+    y: float
+    dead: bool = False
+    rust_class: int | None = Field(default=None, ge=0, le=3)
+    defoliation: float | None = Field(default=None, ge=0, le=1)
+    stress: float | None = Field(default=None, ge=0, le=1)
+    ripe_share: float | None = Field(default=None, ge=0, le=1)
+    bored_of_30: int | None = Field(default=None, ge=0, le=30)
+    ripe_of_50: int | None = Field(default=None, ge=0, le=50)
+    confidence: float = Field(ge=0, le=1)
+
+
+class ScoutBatch(BaseModel):
+    """One upload from a scouting machine: the drone after it lands, the rover each hour it
+    has radio. Published on coffwe/v1/<site>/<device>/scout."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    device: str = Field(min_length=3, max_length=16)
+    kind: str = Field(pattern="^(drone|rover)$")
+    sent_at: AwareDatetime
+    detections: list[ScoutDetection] = Field(max_length=6000)
+
+
+def scout_topic(site: str, device: str) -> str:
+    return f"{TOPIC_ROOT}/{site}/{device}/scout"
+
+
 def track_topic(site: str, gateway: str) -> str:
     return f"{TOPIC_ROOT}/{site}/{gateway}/track"
 

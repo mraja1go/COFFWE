@@ -62,7 +62,14 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 - Compare: **harvest & losses, costs & resources, risks, money** (an editable price list -> profit per plan).
 - Horizon chosen per run (30 / 90 days / season's end); ~20 plausible weathers (the first week from the corrected forecast, then other years' weather for the same dates). **(M7 done 2026-12-09: Manage -> What-if.)**
 
-**M8 — Expand and validate.** All ten blocks at entity level; end-to-end validation report; phase complete.
+**M8 — Machine scouting.** (decided 2026-12-09; all ten blocks have run at plant level since M1, so M8 became this.) Weekly scouting of every plant by machines, switchable against the human scouts:
+- *M8a, the fleet (simulator):* a **drone** (RGB + multispectral) surveys every plant weekly from above -- canopy rust, leaf loss, water stress, dead or missing bushes, cherry colour -- but is blind under heavy shade and to borer inside berries, and doesn't fly in rain or strong wind; a **ground rover** follows up on the bushes the drone flags and works the gentle blocks -- leaf undersides, borer holes, ripeness counts -- slowly, with a battery, not on steep wet slopes. Both are machines that wear and break down. A per-plant **detection model**: misses, false alarms and confidence by disease stage, shade, slope and camera. A standing rule **scouting mode**: people / machines / both.
+- *M8b, IoT and processing:* the devices run their detector **on board** and send per-plant **detections** (tag, position, rust, borer, leaf loss, ripeness, confidence) over MQTT, store-and-forward when out of range, into a raw table; a **processing stage** matches detections to plants by position, de-duplicates, applies confidence thresholds and **calibrates against the human scouts** where both saw the same bush, before anything reaches the twin -- observations tagged with who saw them and how sure.
+- *M8c, the per-plant twin and the app:* with full coverage, the twin estimates **every bush's** rust and borer from its detections and its neighbours', graded against each plant's truth; pest-risk models retrained with machine-scouting inputs; the what-if compares the scouting modes (labour vs machine costs, how fast outbreaks are caught); the 3D app shows drones and rovers on their routes, a scouting-coverage map, a Nature control to break a camera, and a detection-quality score.
+
+**(M8 done 2026-12-10; pest models not retrained on machine inputs -- see PROGRESS.)**
+
+**M9 — Validate and close.** (decided 2026-12-09) An end-to-end validation, both on a **fresh full-pipeline run** (new seed, separate database, simulator -> sensors and scouting machines -> MQTT -> database -> twin -> forecasts -> what-if, at high speed over months, checkpointed; one command reruns it) and on the **live estate's** history. Covers simulator realism, the pipeline and the twin, forecasts and what-if hindsight (does what happened fall inside the what-if's range, from a checkpoint months back?), and cost and performance against the GCP free tier. A committed report plus a chart web page, with a pass/fail per check. Phase 4 complete.
 
 ## Done when
 

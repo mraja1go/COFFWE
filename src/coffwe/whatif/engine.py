@@ -58,7 +58,10 @@ PRICES: dict[str, tuple[str, str, float]] = {
     "petrol": ("Petrol", "L", 102.0),
     "feed": ("Cattle and chicken feed", "kg", 32.0),
     "water": ("Pumping water", "m³", 6.0),
+    "drone_day": ("Scouting drone, a flying day (pilot, batteries, upkeep)", "day", 2500.0),
+    "rover_day": ("Scouting rover, a working day (upkeep, charging)", "day", 1200.0),
 }
+SCOUT_BUSHES_PER_DAY = 400  # a person scouting walks about this many bushes a day
 OUTTURN = {"AR": 0.20, "RB": 0.42}  # dried kg per kg of cherry (washed / natural)
 DRY_RATIO = {"pepper": 1 / 3, "areca": 0.35}
 
@@ -269,6 +272,13 @@ def outcomes(estate, mk: Marks, prices: dict[str, float]) -> dict[str, float]:
         )
     )
     out["stress_block_days"] = float(e._whatif_stress_days)  # counted as the copy ran
+    # scouting (M8): its cost, and how many of the sick bushes the estate knows about
+    people = [s for s in e.plants.scouting if s["day"] >= mk.day and s["observer"].startswith("W")]
+    out["scouting_person_days"] = len(people) / SCOUT_BUSHES_PER_DAY
+    days = getattr(e, "_whatif_device_days", {})
+    out["drone_days"] = float(len(days.get("DRONE-01", ())))
+    out["rover_days"] = float(len(days.get("ROVER-01", ())))
+    out["sick_known_share"] = _sick_known(e)
     # money
     rev = (
         out["cherry_arabica_kg"] * OUTTURN["AR"] * prices["coffee_arabica"]
@@ -279,7 +289,9 @@ def outcomes(estate, mk: Marks, prices: dict[str, float]) -> dict[str, float]:
         + out["milk_l"] * prices["milk"]
     )
     cost = (
-        out["labour_days"] * prices["wage"]
+        out["drone_days"] * prices["drone_day"]
+        + out["rover_days"] * prices["rover_day"]
+        + out["labour_days"] * prices["wage"]
         + out["fertilizer_kg"] * prices["fertilizer"]
         + out["biocontrol_kg"] * prices["biocontrol"]
         + out["feed_kg"] * prices["feed"]
@@ -292,6 +304,27 @@ def outcomes(estate, mk: Marks, prices: dict[str, float]) -> dict[str, float]:
         (out["cherry_fallen_kg"] + out["borer_loss_kg"]) * 0.3 * prices["coffee_robusta"]
     )
     return {k: float(v) for k, v in out.items()}
+
+
+def _sick_known(e) -> float:
+    """Of the coffee bushes truly at rust grade 2+ at the end, the share that someone (a
+    person, the drone or the rover) graded 1+ in the last two weeks."""
+    from coffwe.sim.scouting import rust_class
+
+    p = e.plants
+    sick = p.is_coffee & p.alive & (rust_class(p.rust) >= 2)
+    if not sick.any():
+        return float("nan")
+    since = e.day - timedelta(days=14)
+    seen = {s["tag"] for s in p.scouting if s["day"] >= since and (s.get("rust_class") or 0) >= 1}
+    fleet = getattr(e, "fleet", None)
+    if fleet is not None:
+        seen |= {
+            d["true_tag"]
+            for d in fleet.detections
+            if d["measured_at"].date() >= since and (d.get("rust_class") or 0) >= 1
+        }
+    return float(np.mean([t in seen for t in p.tag[sick]]))
 
 
 def _categories() -> dict[str, str]:
@@ -335,6 +368,7 @@ def run_one(
     mk = mark(estate)
     end = estate.now + timedelta(days=horizon_days)
     estate._whatif_stress_days = 0
+    estate._whatif_device_days = {}
     seen = estate.day
     while estate.now < end:
         estate.step_hour()
@@ -344,6 +378,14 @@ def run_one(
             if day_hours:
                 ks = np.mean([h["water_stress"] for h in day_hours], axis=0)
                 estate._whatif_stress_days += int((ks < 0.5).sum())
+            fleet = getattr(estate, "fleet", None)
+            if fleet is not None and fleet.detections:  # (keep two weeks: memory, not history)
+                for d in fleet.detections[-6000:]:
+                    worked = estate._whatif_device_days.setdefault(d["device"], set())
+                    worked.add(d["measured_at"].date())
+                cut = estate.now - timedelta(days=15)
+                if fleet.detections[0]["measured_at"] < cut:
+                    fleet.detections = [d for d in fleet.detections if d["measured_at"] >= cut]
     return outcomes(estate, mk, prices)
 
 
