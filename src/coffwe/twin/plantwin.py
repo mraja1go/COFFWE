@@ -125,6 +125,21 @@ class PlantTwin:
             " WHERE day = %s",
             (day,),
         ).fetchall()
+        # the estate's own work: a dead bush dug out, a new one planted (a fresh start)
+        for tag, event in c.execute(
+            "SELECT tag, event FROM plant_events WHERE day = %s"
+            " AND event IN ('uprooted', 'replanted')",
+            (day,),
+        ):
+            k = self._index.get(tag)
+            if k is None:
+                continue
+            if event == "uprooted":
+                self.dead[k] = True
+            else:
+                self.dead[k] = False
+                self.p[k] = PRIOR
+                self.a[k], self.b[k] = BORER_PRIOR
         n = 0
         day_counts: dict = {}
         for tag, seen, cls, bored, source, conf in rows:

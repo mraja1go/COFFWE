@@ -309,6 +309,13 @@ M3 committed and pushed 2026-12-03 (`9359709`).
 - *Changed from the plan*: the pest-risk models were not retrained on machine inputs (factory runs in machine mode would hold millions of detections per worker); they keep using people's sample; the per-plant twin carries the machine knowledge. Revisit in Phase 6 with streamed summaries.
 - The live estate has `scouting_mode = both` since 23 Aug 2027 (estate time); revert in Manage -> Log.
 
+**Addition 1 (2026-12-10, after M8): every dead plant is uprooted and replaced, same tag.** Not committed yet.
+- `sim/plants.py` (own stream "plant-lifecycle"): a dead plant (coffee, pepper, areca or shade tree) is uprooted 3-15 days after death (event "uprooted", status "gap"; the stem-borer gang's uproots are immediate); gaps are replanted with the rains (15 Jun - 31 Jul, 20% of waiting gaps a day) or, where dry-season irrigation is on, from a week after uprooting (10% a day, hand-watered); a replant digs out the dead plant first if needed (the "replant" order). `generation` counts plantings; the "replanted" event says "planting no. N". Seedlings come from the stores (SAP-AR, SAP-RB, CUT-PP, SAP-AN, SAP-NATIVE), bought when short. Replaces the old rule (replant 30+ days after death, 8% a day in the window, no uprooting).
+- Twin side: "known" health counts the estate's own uprooting/replanting records (gap / young); the per-plant twin resets a replanted bush; the plant panel's **Life history** shows the place's story (died, uprooted, replanted, planting number, what's next) under its tag; a "gap" colour.
+- Golden re-recorded (plant events, weekly plants, scouting, produce lots change). 397 tests.
+
+**M9 — validation: paused 2026-12-10 at your request** (more additions first; validation after them). Built but uncommitted: `coffwe.validate` (`run`: an isolated fresh estate -- database coffwe_validate, broker on 1884, web on 8100, folder data/validate/run, seed 4242 at 1,800x for 90 days, day-30 snapshot, score captures; `report`: realism, pipeline, twin, forecasts, what-if hindsight, cost vs the free tier, the live estate -- written, not yet lint-clean or tested); `--seed` on `coffwe.live run`; `COFFWE_MOSQUITTO_DIR` for a second broker. The started run was stopped; its database and folder can be thrown away.
+
 ## Open decisions already made (don't re-ask)
 
 - Beginner coder, intense pace, wants full/detailed learning — explain the *why*, not just the *what*.

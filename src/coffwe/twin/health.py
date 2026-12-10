@@ -77,6 +77,19 @@ def plants_known(c: psycopg.Connection, day: date) -> dict[str, tuple[str, float
     ):
         status, health = known_status(seen, rust_class, bored)
         out[tag] = (status, health, (day - obs_day).days)
+    # the estate's own work on a plant is known too: uprooted (a gap) or replanted (young)
+    for tag, ev_day, event in c.execute(
+        "SELECT DISTINCT ON (tag) tag, day, event FROM plant_events"
+        " WHERE day <= %s AND event IN ('uprooted', 'replanted') ORDER BY tag, day DESC",
+        (day,),
+    ):
+        seen = out.get(tag)
+        if seen is None or (day - ev_day).days <= seen[2]:
+            out[tag] = (
+                ("gap", 0.0, (day - ev_day).days)
+                if event == "uprooted"
+                else ("young", 0.9, (day - ev_day).days)
+            )
     return out
 
 
@@ -216,7 +229,17 @@ def entity_health(db_url: str, key: str, day: date) -> dict:
                 {"day": d.isoformat(), "observer": o, "seen": s, "rust_class": rc, "bored_of_30": b}
                 for d, o, s, rc, b in obs
             ]
-            if obs:
+            work = [e for e in reversed(out["events"]) if e["event"] in ("uprooted", "replanted")]
+            if work and (not obs or work[0]["day"] >= obs[0][0].isoformat()):
+                # the estate's own record of digging it out or planting it is the latest news
+                w0 = date.fromisoformat(work[0]["day"])
+                out["known"] = {
+                    "status": "gap" if work[0]["event"] == "uprooted" else "young",
+                    "health": 0.0 if work[0]["event"] == "uprooted" else 0.9,
+                    "observed_on": work[0]["day"],
+                    "days_ago": (day - w0).days,
+                }
+            elif obs:
                 d0, _o, s0, rc0, b0 = obs[0]
                 st, h = known_status(s0, rc0, b0)
                 out["known"] = {

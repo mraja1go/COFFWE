@@ -541,7 +541,7 @@ function paintStations() {
 // --- health: truth (simulator) or known (scouting records) ------------------------------------
 
 const STATUS_COLOUR = { healthy: "#3fae5a", young: "#9bd770", "water stress": "#e2c044", rust: "#e8843a",
-  "severe rust": "#b8432c", borer: "#8e5bd6", "quick wilt": "#7a5230", "fruit rot": "#d9534f", dead: "#3b3b3b",
+  "severe rust": "#b8432c", borer: "#8e5bd6", "quick wilt": "#7a5230", "fruit rot": "#d9534f", dead: "#3b3b3b", gap: "#a8875f",
   unknown: "#b4bcc2" };
 const HEALTH_MAT = new THREE.MeshLambertMaterial({ flatShading: true }); // colour = status only
 let H = null; // the latest /api/health payload
@@ -657,7 +657,17 @@ function renderHealth(d) {
       h += `<h4>Scouting records</h4>${table(Object.fromEntries(hh.observations.slice(0, 5).map((o) => [o.day,
         `${o.observer} · ${o.seen}${o.rust_class !== null ? ` · rust ${["none", "light", "moderate", "severe"][o.rust_class]}` : ""}${o.bored_of_30 !== null ? ` · ${o.bored_of_30}/30 bored` : ""}`])))}`;
     }
-    if (hh.events.length) h += `<h4>Life events</h4>${table(Object.fromEntries(hh.events.map((e) => [e.day, `${e.event} (${e.cause})`])))}`;
+    if (hh.events.length) { // the place's life history: deaths, uprootings, replantings (same tag)
+      const replants = hh.events.filter((e) => e.event === "replanted");
+      const last = replants[replants.length - 1];
+      const icon = { died: "✝", uprooted: "⛏", replanted: "🌱", infected: "•" };
+      const latest = hh.events[hh.events.length - 1].event; // (the weekly snapshot can lag)
+      const now = latest === "uprooted" ? "a gap: the dead plant has been uprooted; replanting waits for the rains (or watering)"
+        : latest === "died" ? "dead; the field gang will uproot it within about two weeks"
+        : last ? `planting no. ${replants.length + 1}, planted on ${last.day}` : "the original planting";
+      h += `<h4>Life history <span class="muted small">(this place, tag ${d.code})</span></h4><p class="note">Now: ${now}.${replants.length ? ` Replaced ${replants.length} time${replants.length > 1 ? "s" : ""}.` : ""}</p>` +
+        `<table>${[...hh.events].reverse().map((e) => `<tr><td>${e.day}</td><td class="v">${icon[e.event] || ""} ${e.event} <span class="muted small">${e.cause}</span></td></tr>`).join("")}</table>`;
+    }
   } else {
     const t = hh.truth;
     const asOf = hh.history && hh.history.length ? hh.history[hh.history.length - 1].t : "";

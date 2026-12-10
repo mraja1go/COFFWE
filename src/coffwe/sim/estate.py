@@ -53,7 +53,7 @@ from coffwe.sim.management import BaselineManagement
 from coffwe.sim.nutrients import DEFAULT_CALENDAR, PRODUCTS, NutrientModel, due_entries
 from coffwe.sim.organics import OrganicsModel
 from coffwe.sim.pests import PestModel, rust_temperature_weight
-from coffwe.sim.plants import PlantLayer
+from coffwe.sim.plants import SAPLING, PlantLayer
 from coffwe.sim.policy import DEFAULTS as POLICY_DEFAULTS
 from coffwe.sim.policy import effective as effective_policy
 from coffwe.sim.produce import Produce
@@ -157,6 +157,7 @@ class Estate:
         self.pests = PestModel(stream(seed, "pests"), self.coffee)
         self.plants = PlantLayer(stream(seed, "plants"), EVENTS_START)  # every bush, vine, tree
         self.fleet = ScoutFleet(seed, self.plants)  # the drone and rover (M8; off by default)
+        self.plants.seed = seed  # (the plants' life-cycle stream: uprooting and replanting)
         self.manager = BaselineManagement(ipm_enabled=ipm)
         self.scouting = stream(seed, "scouting")  # sampling noise in the keeper's pest counts
         self.crop_records = CropRecords(seed)  # blossom diary, crop counts, ripeness, register
@@ -268,6 +269,7 @@ class Estate:
             if model is not None:
                 model.pol = pol  # the rules each decides by today
         self.plants.human_scouts = pol.get("scouting_mode", "people") != "machines"
+        self.plants.pol = pol  # (dry-season irrigation decides out-of-season replanting)
         caps = self.machines.capabilities(day)  # which machines work today
         plan = self.manager.irrigation_for(day, self.coffee)
         extra, picks = self._dawn_orders(day, pol)
@@ -403,6 +405,8 @@ class Estate:
             max_wind_ms=float(max(w["wind_speed"] for w in self._day_weather)),
             picked_blocks={r["block_code"] for r in today_harvest if r.get("picked_kg", 0) > 0},
         )
+        for sp in getattr(plants, "planted_today", None) or []:  # seedlings from the stores
+            self._use_stock(day, SAPLING.get(sp, "SAP-NATIVE"), 1, None, "gap filling")
         manager.ipm(day, coffee, pests, harvest.ledger, EVENTS_START, mast_rain, self.scouting)
         pol = self._ctx.pol or dict(POLICY_DEFAULTS)  # (a checkpoint from before policies)
         self._field_gang(day, pol)  # acts on what the scouts found today
@@ -631,6 +635,7 @@ class Estate:
                 j = self._plant_index(s["tag"])
                 if self.plants.alive[j]:
                     self.plants._die(j, day, f"uprooted ({s['seen']})")
+                    self.plants.uproot(j, day)
 
     def execute(self, a: dict) -> dict:
         """Carry out one of your orders now (the next simulated hour)."""

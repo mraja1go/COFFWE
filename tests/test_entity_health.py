@@ -75,7 +75,7 @@ def test_rust_comes_in_patches(weekly):
     assert corr > 0.3 and corr > 5 * abs(np.corrcoef(shuffled, near_s)[0, 1])
 
 
-def test_plants_die_and_are_replanted_in_the_planting_window(store, weekly):
+def test_plants_die_are_uprooted_and_replanted_in_the_planting_window(store, weekly):
     ev = store.read("plant_events").reset_index()
     died = ev[ev.event == "died"]
     replanted = ev[ev.event == "replanted"]
@@ -85,7 +85,9 @@ def test_plants_die_and_are_replanted_in_the_planting_window(store, weekly):
         day = r.day.date()
         assert (m0, d0) <= (day.month, day.day) <= (m1, d1)
         before = died[(died.tag == r.tag) & (died.day < r.day)]
-        assert len(before) and (r.day - before.day.max()).days >= 30
+        dug = ev[(ev.event == "uprooted") & (ev.tag == r.tag) & (ev.day <= r.day)]
+        assert len(before) and len(dug)  # (dead, then uprooted, then replanted: same tag)
+        assert 3 <= (dug.day.max() - before.day.max()).days <= 15
     wilt = died[died.cause == "quick wilt"]
     assert len(wilt) and wilt.tag.str.contains("-PP-").all()
     assert wilt.day.dt.month.between(6, 12).all()  # a monsoon disease
@@ -164,7 +166,17 @@ def test_known_view_grows_with_scouting_and_never_sees_the_future(url):
     assert min(later["plants"]["obs_age_days"]) >= 0
     with psycopg.connect(url) as c:
         first = c.execute("SELECT min(day) FROM plant_observations").fetchone()[0]
-    assert len(health_payload(url, first - timedelta(days=1), "known")["plants"]["tags"]) == 0
+    before = health_payload(url, first - timedelta(days=1), "known")
+    with psycopg.connect(url) as c:  # (before any scouting: only what the estate itself dug out
+        worked = {
+            t
+            for (t,) in c.execute(  # or replanted is known)
+                "SELECT DISTINCT tag FROM plant_events WHERE day < %s"
+                " AND event IN ('uprooted', 'replanted')",
+                (first,),
+            )
+        }
+    assert set(before["plants"]["tags"]) == worked
 
 
 def test_entity_history_stops_at_today(url):

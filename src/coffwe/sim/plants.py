@@ -41,7 +41,7 @@ Scouting (what the estate can *know*)
 """
 
 import math
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -61,6 +61,7 @@ STATUS = [
     "fruit rot",
     "dead",
     "stem borer",
+    "gap",  # uprooted, waiting to be replanted (M8+)
 ]
 STATUS_CODE = {s: i for i, s in enumerate(STATUS)}
 
@@ -78,9 +79,12 @@ BORER_BACKGROUND = 0.1
 COFFEE_DEATH_PER_YEAR = 0.004
 TREE_FALL_PER_YEAR = 0.002
 STORM_WIND_MS = 11.0  # days with gusts like this multiply tree falls
-PLANTING_WINDOW = ((6, 15), (7, 31))
-REPLANT_AFTER_DAYS = 30
-REPLANT_DAILY_SHARE = 0.08  # of waiting dead plants replanted each window day
+PLANTING_WINDOW = ((6, 15), (7, 31))  # the rains: seedlings planted then need no watering
+UPROOT_DAYS = (3, 15)  # a dead plant is uprooted by the field gang within ~2 weeks
+REPLANT_WINDOW_SHARE = 0.2  # of the waiting gaps replanted each day of the planting window
+REPLANT_WATERED_SHARE = 0.1  # ...each day outside it, where dry-season irrigation is on
+REPLANT_WATERED_AFTER = 7  # days after uprooting (the pit is dug, the seedling ordered)
+SAPLING = {"AR": "SAP-AR", "RB": "SAP-RB", "PP": "CUT-PP", "AN": "SAP-AN"}  # trees: SAP-NATIVE
 
 # pepper quick wilt (Phytophthora capsici)
 WILT_BASE_PER_DAY = 3e-4  # on fully waterlogged soil after heavy rain
@@ -388,7 +392,27 @@ class PlantLayer:
         for j in np.flatnonzero(t & (rng.random(self.n) < TREE_FALL_PER_YEAR / 365.25 * storm)):
             self._die(j, day, "storm fall" if storm > 1 else "age")
 
+    def _life(self):
+        """The plants' life-cycle bookkeeping (uprooting, replanting): its own random stream,
+        and state that older checkpoints don't have."""
+        if getattr(self, "uproot_on", None) is None:
+            from coffwe.sim.rng import stream
+
+            self.life_rng = stream(getattr(self, "seed", 42), "plant-lifecycle")
+            self.uproot_on: dict[int, date] = {}  # dead plant -> the day it's uprooted
+            self.uprooted: dict[int, date] = {}  # gap -> the day it was uprooted
+            self.death_cause: dict[int, str] = {}
+            self.generation = np.zeros(self.n, dtype=np.int16)  # 0 = the original planting
+            self.planted_today: list[str] = []
+        return self.life_rng
+
     def _die(self, j: int, day: date, cause: str) -> None:
+        r = self._life()
+        self.death_cause[j] = cause
+        if cause.startswith("uprooted"):  # (the stem-borer gang: uprooted as it's found)
+            self.uproot_on[j] = day
+        else:
+            self.uproot_on[j] = day + timedelta(days=int(r.integers(*UPROOT_DAYS)))
         self.alive[j] = False
         self.died_on[j] = day
         self.rust[j] = self.defol[j] = self.borer[j] = self.cherry_kg[j] = self.koleroga[j] = 0.0
@@ -398,22 +422,66 @@ class PlantLayer:
         self.events.append({"day": day, "tag": str(self.tag[j]), "event": "died", "cause": cause})
 
     def _replant(self, day: date) -> None:
+        """Every dead plant is uprooted within ~2 weeks (it's a source of disease) and the gap
+        replanted with the rains -- or within a month where the dry-season irrigation runs."""
+        r = self._life()
+        self.planted_today = []
+        for j in [j for j in self.died_on if j not in self.uproot_on and j not in self.uprooted]:
+            self.uproot_on[j] = day  # (dead before this bookkeeping existed: due now)
+        for j, due in list(self.uproot_on.items()):
+            if day >= due:
+                self.uproot(j, day)
         (m0, d0), (m1, d1) = PLANTING_WINDOW
-        if not ((m0, d0) <= (day.month, day.day) <= (m1, d1)):
+        rains = (m0, d0) <= (day.month, day.day) <= (m1, d1)
+        watered = bool((getattr(self, "pol", None) or {}).get("dry_irrigation", False))
+        for j, when in list(self.uprooted.items()):
+            if rains and r.random() < REPLANT_WINDOW_SHARE:
+                self.replant(j, day, "gap filling, with the rains")
+            elif (
+                watered
+                and (day - when).days >= REPLANT_WATERED_AFTER
+                and r.random() < REPLANT_WATERED_SHARE
+            ):
+                self.replant(j, day, "gap filling, hand-watered")
+
+    def uproot(self, j: int, day: date) -> None:
+        """The field gang digs out the dead plant: the place becomes a gap."""
+        self._life()
+        self.uproot_on.pop(j, None)
+        if j in self.uprooted or self.alive[j]:
             return
-        for j, died in list(self.died_on.items()):
-            if (day - died).days >= REPLANT_AFTER_DAYS and self.rng.random() < REPLANT_DAILY_SHARE:
-                self.replant(j, day, "gap filling")
+        self.uprooted[j] = day
+        cause = self.death_cause.get(j, "")
+        self.events.append(
+            {
+                "day": day,
+                "tag": str(self.tag[j]),
+                "event": "uprooted",
+                "cause": f"dead ({cause})" if cause else "dead",
+            }
+        )
 
     def replant(self, j: int, day: date, cause: str) -> None:
-        """A nursery-raised seedling goes into the gap where plant j died."""
+        """A nursery-raised seedling goes into the gap where plant j died (same tag)."""
+        self._life()
+        if not self.alive[j] and j not in self.uprooted:
+            self.uproot(j, day)  # (an order to replant at once: dig the dead one out first)
+        self.uprooted.pop(j, None)
+        self.death_cause.pop(j, None)
+        self.generation[j] += 1
+        self.planted_today.append(str(self.species[j]))
         self.alive[j] = True
         self.died_on.pop(j, None)
         self.age[j] = 0.75 if not self.is_tree[j] else 1.5
         self.vigour[j] = float(np.clip(self.rng.lognormal(0.05, 0.15), 0.6, 1.6))
         self.wilt_death_day[j] = int(self.rng.integers(*WILT_DEATH_DAYS))
         self.events.append(
-            {"day": day, "tag": str(self.tag[j]), "event": "replanted", "cause": cause}
+            {
+                "day": day,
+                "tag": str(self.tag[j]),
+                "event": "replanted",
+                "cause": f"{cause} (planting no. {int(self.generation[j]) + 1})",
+            }
         )
 
     # --- introduced outbreaks (the Nature panel) ------------------------------------
@@ -511,7 +579,11 @@ class PlantLayer:
         wsb = getattr(self, "wsb", None)
         if wsb is not None:
             s = np.where(wsb > WSB_VISIBLE, STATUS_CODE["stem borer"], s)
-        return np.where(self.alive, s, STATUS_CODE["dead"])
+        s = np.where(self.alive, s, STATUS_CODE["dead"])
+        gaps = list(getattr(self, "uprooted", None) or ())
+        if gaps:
+            s[gaps] = STATUS_CODE["gap"]
+        return s
 
     def snapshot(self, day: date) -> None:
         self.weekly.append(
