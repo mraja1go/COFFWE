@@ -13,6 +13,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "google-cloud-pubsub>=2.44.0",
     "numpy>=2.5.5",
+    "ollama>=0.6.5",
     "paho-mqtt>=2.2.0",
     "pandas>=3.1.1",
     "psycopg[binary]>=3.3.9",

@@ -2235,3 +2235,77 @@ async function renderScoutScore() {
     <p class="note">${pl.sick.toLocaleString("en-IN")} of ${pl.bushes.toLocaleString("en-IN")} bushes are at grade 2+. The twin's grade is off by ${Number(pl.twin_grade_mae).toFixed(2)} on average; people saw ${p100(pl.people_seen)} of the bushes in the last two weeks.</p>`;
   $("scout-score").innerHTML = h;
 }
+
+
+// --- the estate assistant (💬 Ask) -----------------------------------------------------------
+
+const ASK = { history: [], busy: false };
+const askEsc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function askMd(s) { // a little markdown: bold, code, bullet lists, source tags
+  return askEsc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[(records|twin|truth)\]/g, (m, k) => `<span class="badge ${k === "truth" ? "stale" : k === "twin" ? "ok" : "nodata"}" style="opacity:.8">${k}</span>`)
+    .replace(/^- /gm, "• ");
+}
+$("open-ask").addEventListener("click", async () => {
+  $("ask").hidden = !$("ask").hidden;
+  if ($("ask").hidden) return;
+  const s = await (await fetch("/api/assistant/status")).json();
+  $("ask-model").textContent = s.ok ? s.model : `⚠ ${s.why}`;
+  $("ask-q").focus();
+});
+$("ask-clear").addEventListener("click", () => { ASK.history = []; $("ask-log").innerHTML = ""; });
+$("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask-go").click(); } });
+$("ask-go").addEventListener("click", async () => {
+  const q = $("ask-q").value.trim();
+  if (!q || ASK.busy) return;
+  ASK.busy = true; $("ask-go").disabled = true; $("ask-q").value = "";
+  const log = $("ask-log");
+  log.insertAdjacentHTML("beforeend", `<div class="ask-msg user">${askEsc(q)}</div>`);
+  const box = el("div", { className: "ask-msg bot" });
+  box.innerHTML = `<details class="ask-steps"><summary class="muted">working…</summary><div></div></details><div class="ask-text muted">thinking…</div>`;
+  log.append(box); box.scrollIntoView({ block: "end" });
+  const steps = box.querySelector(".ask-steps div"), text = box.querySelector(".ask-text"), summary = box.querySelector("summary");
+  let n = 0, answer = "";
+  try {
+    const r = await fetch("/api/assistant/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, history: ASK.history, think: $("ask-think").checked }) });
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "step") {
+          n += 1; summary.textContent = `${n} step${n > 1 ? "s" : ""}: ${ev.tool.replaceAll("_", " ")}…`;
+          const res = JSON.stringify(ev.result);
+          steps.insertAdjacentHTML("beforeend", `<div><b>${askEsc(ev.tool)}</b> <code>${askEsc(JSON.stringify(ev.args))}</code><div class="muted"><code>${askEsc(res.length > 600 ? res.slice(0, 600) + " …" : res)}</code></div></div>`);
+          text.textContent = `looking at ${ev.tool.replaceAll("_", " ")}…`;
+        } else if (ev.type === "draft") {
+          const d = ev.draft;
+          const card = el("div", { className: "ask-draft" });
+          card.innerHTML = `📝 <b>Draft order</b>: ${askEsc(describeOrder ? describeOrder(d.params) : JSON.stringify(d.params))}${d.on_day ? ` on ${d.on_day}` : ""}<div class="small muted">${askEsc(d.reason)}</div>
+            <div class="row"><button class="primary" data-v="confirm" type="button">Confirm: send to the estate</button><button data-v="discard" type="button">Discard</button></div>`;
+          card.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+            const x = await fetch(`/api/assistant/drafts/${d.id}/${b.dataset.v}`, { method: "POST" });
+            const j = await x.json();
+            card.querySelector(".row").innerHTML = x.ok ? `<span class="badge ${b.dataset.v === "confirm" ? "ok" : "stale"}">${b.dataset.v === "confirm" ? `sent: order #${j.control.id} (see Manage → Log)` : "discarded"}</span>` : `<span class="badge nodata">${askEsc(j.detail)}</span>`;
+          }));
+          box.append(card);
+        } else if (ev.type === "answer" || ev.type === "error") {
+          answer = ev.text || "(no answer)";
+          text.className = ev.type === "error" ? "ask-text badge nodata" : "ask-text";
+          text.innerHTML = askMd(answer);
+          summary.textContent = n ? `how it found this: ${n} step${n > 1 ? "s" : ""}` : "answered without looking anything up";
+        }
+        box.scrollIntoView({ block: "end" });
+      }
+    }
+  } catch (e) { text.textContent = `⚠ ${e}`; }
+  if (answer) ASK.history.push({ role: "user", content: q }, { role: "assistant", content: answer });
+  ASK.busy = false; $("ask-go").disabled = false;
+});

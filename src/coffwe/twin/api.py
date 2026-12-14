@@ -287,6 +287,70 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         now = await asyncio.to_thread(service.estate_now)
         return await asyncio.to_thread(forecast_score, db_url, now, min(max(days, 7), 365))
 
+    # --- the estate assistant (a local language model over all the estate's data) ----------
+
+    assistant_tools = {}
+
+    def _assistant():
+        from coffwe.assistant.tools import EstateTools
+
+        if "t" not in assistant_tools:
+            assistant_tools["t"] = EstateTools(db_url, live)
+        return assistant_tools["t"]
+
+    @app.get("/api/assistant/status")
+    async def assistant_status():
+        from coffwe.assistant.agent import status
+
+        return await asyncio.to_thread(status)
+
+    @app.post("/api/assistant/chat")
+    async def assistant_chat(body: dict):
+        """Ask a question: a stream of JSON lines -- each tool step, then the answer."""
+        import json
+
+        from coffwe.assistant.agent import run
+
+        tools = _assistant()
+        question = str(body.get("question") or "").strip()[:2000]
+        if not question:
+            raise HTTPException(400, "ask a question")
+
+        def lines():
+            for ev in run(tools, body.get("history") or [], question, bool(body.get("think"))):
+                yield json.dumps(ev, default=str) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/api/assistant/drafts/{did}/{verb}")
+    async def assistant_draft(did: int, verb: str):
+        """Confirm (send to the estate's orders) or discard an order the assistant drafted."""
+        from datetime import datetime as _dt
+
+        need_live()
+        d = _assistant().drafts.get(did)
+        if d is None or d["status"] != "draft":
+            raise HTTPException(404, "no such draft (or already confirmed / discarded)")
+        if verb == "discard":
+            d["status"] = "discarded"
+            return d
+        if verb != "confirm":
+            raise HTTPException(400, "confirm or discard")
+        start = _dt.fromisoformat(f"{d['on_day']}T00:00:00+05:30") if d.get("on_day") else None
+        try:
+            c = await asyncio.to_thread(
+                live.add_control,
+                "order",
+                d["params"],
+                start,
+                None,
+                f"assistant draft #{did}: {d['reason']}",
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        d["status"], d["control"] = "confirmed", c
+        return d
+
     # --- M7: what-if --------------------------------------------------------------------
 
     @app.get("/api/whatif")

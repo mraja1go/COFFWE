@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>COFFWE Twin</title>
-  <link rel="stylesheet" href="/static/style.css?v=m8-3">
+  <link rel="stylesheet" href="/static/style.css?v=ask-1">
   <script type="importmap">
     {"imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -33,6 +33,7 @@
         <button id="open-nature" type="button" title="Play nature: weather, climate, pests (the simulator)">🌦 Nature</button>
         <button id="open-manage" type="button" title="Run the estate: advisor, policies, fertilizer, orders">🧑‍🌾 Manage</button>
         <button id="open-twin" type="button" title="What the twin believes, how it scores against the truth, and what it noticed">🧠 Twin</button>
+        <button id="open-ask" type="button" title="Ask anything about the estate (a local AI model reads all the estate's data)">💬 Ask</button>
       </span></div>
   </header>
   <main>
@@ -117,6 +118,15 @@
           <details><summary>Prices (for the money view)</summary><div id="wi-prices"></div></details>
         </section>
         <section id="tab-mlog" class="tab" hidden><div id="manage-log" class="ctl-log"></div></section>
+      </div>
+      <div id="ask" class="drawer ask" hidden>
+        <div class="drawer-head"><b>💬 Ask the estate</b> <span class="tag" id="ask-model">local model</span>
+          <button class="close" data-close="ask" type="button">✕</button></div>
+        <p class="note">Anything about the estate: today's work, a block or a hive, a plant's history, milk, rain, machines, stores, the twin and its forecasts. It reads the estate's records, the twin, and (labelled) the simulator's truth. It can draft orders; you confirm them. Runs on your Mac (Qwen3 8B, free); answers take ~10-60 s.</p>
+        <div id="ask-log"></div>
+        <div class="ask-input"><textarea id="ask-q" rows="2" placeholder="e.g. Why is B7 dry? · How much milk today vs the 9th last month? · When did a machine last break?"></textarea>
+          <div class="row"><label class="muted small"><input id="ask-think" type="checkbox"> think harder (slower)</label>
+            <button id="ask-clear" type="button">New chat</button><button id="ask-go" class="primary" type="button">Ask</button></div></div>
       </div>
       <div id="twin" class="drawer" hidden>
         <div class="drawer-head"><b>🧠 Twin</b> <span class="tag">its own process: reads only the estate's data</span>
@@ -222,6 +232,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="/static/app.js?v=m8-3"></script>
+  <script type="module" src="/static/app.js?v=ask-1"></script>
 </body>
 </html>

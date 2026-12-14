@@ -233,3 +233,15 @@ h4 .small, h4 .muted { text-transform: none; letter-spacing: 0; }
 .tablewrap { overflow-x: auto; }
 .wi-plan .row { flex-wrap: wrap; gap: 6px; }
 #wi-result td.v { white-space: nowrap; }
+
+/* the estate assistant */
+.drawer.ask { width: min(520px, calc(100% - 20px)); }
+#ask-log { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.ask-msg { padding: 8px 10px; border-radius: 8px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-msg.user { background: var(--line); align-self: flex-end; max-width: 85%; }
+.ask-msg.bot { border: 1px solid var(--line); }
+.ask-steps { font-size: 12px; }
+.ask-steps code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.ask-input { position: sticky; bottom: -14px; background: var(--panel); padding: 6px 0; }
+.ask-input textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.ask-draft { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; margin-top: 6px; }
