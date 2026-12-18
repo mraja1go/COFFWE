@@ -77,7 +77,7 @@ simulator's default mode, which the data factory runs); only the pest dataset's 
 columns differed. Every retrained model scored the same on its test seasons, to four decimal
 places (rust −1%, borer +1%). So the drift explanation was wrong: the misses come from the
 twin's own estimates (soil water, the crop after a cold start) and from conditions the training
-seasons didn't cover. The old models and datasets are kept in `data/ml/v1-m6/`.
+seasons didn't cover. The retrained models replaced the old ones (the old copies were deleted).
 
 ## What passed
 
