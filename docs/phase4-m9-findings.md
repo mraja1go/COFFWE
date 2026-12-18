@@ -56,12 +56,12 @@ what broke, what was fixed, and what is left to decide.
 
 | Finding | Evidence | Likely cause | Fix, and its cost |
 |---|---|---|---|
-| **Soil water overconfident after a cold start in the dry season** | fresh run: inside ±2σ only 35% (10% by day 60); bias grows +0.007 → +0.021 while ±σ shrinks 0.016 → 0.006. Live estate: 90%, error 0.005 | the twin learns each probe's bias after heavy rain; started in December it can't, and the ensemble's spread collapses with no rain to stir it | variance inflation for the probe biases (and a floor on spread) in `twin/soilwater.py`. *Changes the twin's fingerprint: the live twin rebuilds from scratch on its next restart* |
-| **Soil-water forecast 4–6× its test error**, fresh *and* live | 0.017 / 0.013 against 0.003 / 0.004 on test, same months | the model predicts the *change* from the twin's soil estimate, so it inherits that estimate's error. Live, over 90 days, it beat "no change" by 26% (0.0124 against 0.0168), but the twin's estimate was itself off by 0.012 at forecast time (0.016–0.018 too wet in Oct–Nov; good again by January, when M9 looked) | fix the twin's soil filter (above). *Not* a retrain: see the note below |
+| **Soil water overconfident after a cold start in the dry season** — *fixed 18 Dec, see below* | fresh run: inside ±2σ only 35% (10% by day 60); bias grows +0.007 → +0.021 while ±σ shrinks 0.016 → 0.006. Live estate: 90%, error 0.005 | the twin learns each probe's bias after heavy rain; started in December it can't, and the ensemble's spread collapses with no rain to stir it | variance inflation for the probe biases (and a floor on spread) in `twin/soilwater.py`. *Changes the twin's fingerprint: the live twin rebuilds from scratch on its next restart* |
+| **Soil-water forecast 4–6× its test error**, fresh *and* live — *its cause fixed 18 Dec* | 0.017 / 0.013 against 0.003 / 0.004 on test, same months | the model predicts the *change* from the twin's soil estimate, so it inherits that estimate's error. Live, over 90 days, it beat "no change" by 26% (0.0124 against 0.0168), but the twin's estimate was itself off by 0.012 at forecast time (0.016–0.018 too wet in Oct–Nov; good again by January, when M9 looked) | fix the twin's soil filter (above). *Not* a retrain: see the note below |
 | **Cherry ripening forecast 2.5× its test error** on the fresh run (passes live) | 87.5 kg against 35.5 | built on the twin's crop estimate, which a cold-started twin gets wrong | warm the twin before trusting it |
 | **Machine breakdown forecast 1.8–2.2× its test Brier** | 0.045 / 0.041 against 0.024 / 0.019 | rare events: even on its test seasons it barely beats the base rate (Brier skill −0.4%); it was chosen for ranking (AUC), not for its chances | judge it by ranking; a better model needs better inputs, not a retrain |
 | **Hive stores forecast 5× on the live estate** (passes on the fresh run) | 0.193 against 0.038 | the live estate's hives are in a long dearth, beyond what the training seasons saw | more varied training seasons (a longer dearth); not a retrain on the same seasons |
-| **Cow weight overconfident** | inside ±2σ 71% fresh, 45% live | the weight filter's process noise is too small between monthly weigh-ins | larger process noise in `twin/livestock.py` (*fingerprint: live twin rebuilds*) |
+| **Cow weight overconfident** — *fixed 18 Dec, see below* | inside ±2σ 71% fresh, 45% live | the weight filter's process noise is too small between monthly weigh-ins | larger process noise in `twin/livestock.py` (*fingerprint: live twin rebuilds*) |
 | **Per-bush twin finds 59% of rust-sick bushes** (target 80%) | people alone 7%; false alarms 5.5% | the drone sees little under 85–100% shade (it caught 29%); the rover reached ~12,000 of 30,000 bushes in these weeks | more rover time, or the drone's flags trusted more; the live estate (months of looks) found 99% at its peak |
 | **Rain: the live twin no worse than the district forecast?** No: worse (1.25 against 0.94) | fresh run: twin 0.37 against district 0.50 | the live estate's weather has been changed by your Nature controls; drift | retrain; check Nature controls in that window |
 | **Picking is too slow in the simulator** | 18.6 kg Arabica, 33.7 kg Robusta per picker-day; published 30–80 | the pick-rate model | recalibrate `sim/harvest.py` (changes the golden fingerprint) |
@@ -78,6 +78,25 @@ columns differed. Every retrained model scored the same on its test seasons, to 
 places (rust −1%, borer +1%). So the drift explanation was wrong: the misses come from the
 twin's own estimates (soil water, the crop after a cold start) and from conditions the training
 seasons didn't cover. The retrained models replaced the old ones (the old copies were deleted).
+
+**Fixed, 18 December: soil water and cow weights.** Neither problem was in the twin's filters.
+- *Soil water:* the twin decided an hour was ready by the clock (20 minutes after it ended),
+  before most of its readings had arrived: 59% came later at 1,800×, and on the live estate
+  whole stretches did after the computer slept and the clock raced ahead. Replaying the same
+  filter on this run's stored data: with only the readings the twin had, error 0.024, bias
+  +0.019, 42% inside ±2σ (this run measured 0.021 and 35%); with every reading, 0.004, +0.001,
+  93%. *Fix* (`twin/runner.py`): a data watermark, so an hour waits until the newest delivered
+  mast reading is 20 minutes past it (or the mast has been silent for 6 hours): 0.006 and 89% in
+  the replay. The live twin was rebuilt with it (its old history is backed up in
+  `data/backups/twin-2026-12-18/`): July 2027–January 2028, error 0.0116 → 0.0014, inside ±2σ
+  75% → 100% (35% → 100% in November).
+- *Cow weights:* the simulator put on a growing animal's whole month of weight in one jump at
+  the monthly weigh-in, so its true weight sat flat while the twin, assuming daily growth, ran
+  ahead: on the live estate all 11 growing animals were 6–11 kg high, all 9 adults within
+  0.7 kg. *Fix* (`sim/livestock.py`): young stock grow daily; the weigh-in adds only the month's
+  random deviation (the same random draw, so nothing else moved; the golden fingerprint changed
+  only for weights and what follows from them: dung, compost, fertilizer, soil nutrients). On
+  the same seed: growing animals' error 6.5 → 0.2 kg, inside ±2σ 27% → 100%.
 
 ## What passed
 

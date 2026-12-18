@@ -263,3 +263,31 @@ def test_livestock_events_land_in_postgres(db_run, test_db):
         )
         # every living colony has exactly one reigning queen (ended ones may keep theirs)
         assert reigning >= living
+
+
+def test_young_stock_grow_every_day_and_the_weigh_in_records_it():
+    """M9: young stock grew in one jump at each monthly check-up, so their true weight sat
+    flat for a month while a twin assuming daily growth ran ahead of it."""
+    from coffwe.sim.livestock import GROWING_DAYS
+
+    m = CattleModel(stream(3, "cattle"), START)
+    young = [a for a in m.herd.values() if (START - a.born_on).days < GROWING_DAYS - 60]
+    assert young
+    a = young[0]
+    day = START
+    while day.day != 10:  # (a quiet stretch: no check-up)
+        m.on_day(day)
+        day += timedelta(days=1)
+    before = a.weight_kg
+    for _ in range(10):
+        m.on_day(day)
+        day += timedelta(days=1)
+    assert a.weight_kg == pytest.approx(before + 10 * a.params.calf_gain_kg_per_day)
+    while day.day != 1:
+        m.on_day(day)
+        day += timedelta(days=1)
+    m.on_day(day)  # the check-up: it records the weight the animal has reached
+    rec = [
+        h for h in m.health if h["cattle_code"] == a.code and h["day"] == day and h.get("weight_kg")
+    ]
+    assert rec and rec[0]["weight_kg"] == pytest.approx(round(a.weight_kg, 1))

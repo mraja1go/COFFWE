@@ -46,6 +46,9 @@ VET = "Visiting veterinary officer"
 # --- cattle parameters -------------------------------------------------------------
 
 
+GROWING_DAYS = 700  # young stock put on weight until about two years old
+
+
 @dataclass(frozen=True)
 class BreedParams:
     wood_a: float
@@ -201,6 +204,8 @@ class CattleModel:
 
     def on_day(self, day: date) -> None:
         for a in list(self.herd.values()):
+            if a.age_days(day) < GROWING_DAYS:  # young stock grow every day (not in monthly jumps)
+                a.weight_kg += a.params.calf_gain_kg_per_day
             if a.sex == "female":
                 self._reproduction(a, day)
                 self._milk(a, day)
@@ -386,8 +391,11 @@ class CattleModel:
             age = a.age_days(day)
             if age < 30:
                 continue
-            if age < 700:  # still growing
-                a.weight_kg += a.params.calf_gain_kg_per_day * 30 * float(self.rng.normal(1, 0.1))
+            if age < GROWING_DAYS:  # still growing: the month's gain came day by day (on_day);
+                # the weigh-in finds this month's deviation from the average (same draw as before)
+                a.weight_kg += (
+                    a.params.calf_gain_kg_per_day * 30 * (float(self.rng.normal(1, 0.1)) - 1)
+                )
             else:
                 a.weight_kg *= float(self.rng.normal(1, 0.01))
             bcs = np.clip(self.rng.normal(3.0, 0.2), 2.0, 4.0)

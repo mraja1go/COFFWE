@@ -6,9 +6,10 @@ hour, once that hour's readings have had time to arrive, it:
 
   1. reads the hour's weather (the estate mast) and soil-moisture probe readings --
      only those that have *arrived* (received_at) by the time it processes the hour, as a
-     real twin would. Running live, that's the hour plus ARRIVAL_LAG; catching up (a
-     fresh start, or after the estate's clock raced ahead of its feed), it's everything
-     delivered so far. Readings that arrive after their hour was processed are lost to it.
+     real twin would. An hour is processed once the clock is ARRIVAL_LAG past it *and* the
+     feed has delivered mast readings that far past it too (the data watermark), or the mast has
+     been silent for MAX_WAIT; catching up, it's everything delivered so far. Readings that
+     arrive after their hour was processed are lost to it.
   2. steps its filters (soil water: twin/soilwater.py; more in M4b, M4c)
   3. writes its beliefs to twin_state (value +- sd, source 'estimated') and anything it
      inferred happened to twin_events
@@ -61,6 +62,9 @@ DATA_WAIT_S = 120  # a fresh estate delivers its sensors' backfill in the first 
 
 CHECKPOINT = Path(__file__).resolve().parents[3] / "data" / "twin" / "twin.pkl"
 ARRIVAL_LAG = timedelta(minutes=20)  # wait this long after an hour ends for its readings
+# ...and for the feed itself to be that far past the hour (the data watermark: the newest mast
+# reading delivered), however far the clock has run ahead -- unless the mast is silent this long:
+MAX_WAIT = timedelta(hours=6)
 WEATHER = (
     "rainfall",
     "air_temperature",
@@ -77,6 +81,15 @@ FALLBACK = {  # if the mast is silent and there's nothing before: a mild dry hou
 }
 MAX_HOURS_PER_TICK = 48
 CHECKPOINT_EVERY_H = 24
+
+# The newest mast reading delivered so far: how far the feed has really got. (M9: deciding an
+# hour by the clock alone closed hours before their data arrived -- at high speed, and after
+# the estate's clock raced ahead -- and the soil-water twin drifted, confident and wrong.)
+WATERMARK = """
+SELECT max(m) FROM (SELECT (SELECT r.measured_at FROM sensor_readings r WHERE r.sensor_id = s.id
+  AND r.received_at <= %(now)s ORDER BY r.measured_at DESC LIMIT 1) m
+  FROM sensors s WHERE s.code LIKE 'WX-CORE-%%') x
+"""
 
 READINGS = """
 SELECT s.code, r.measured_at, r.value FROM sensor_readings r JOIN sensors s ON s.id = r.sensor_id
@@ -198,10 +211,14 @@ class TwinRunner:
         s = self.s
         with psycopg.connect(self.db_url) as c:
             now = c.execute("SELECT estate_now()").fetchone()[0]
+            fed = c.execute(WATERMARK, {"now": now}).fetchone()[0]
             done = 0
-            while (
-                s.next_hour + timedelta(hours=1) + ARRIVAL_LAG <= now and done < MAX_HOURS_PER_TICK
-            ):
+            while done < MAX_HOURS_PER_TICK:
+                due = s.next_hour + timedelta(hours=1) + ARRIVAL_LAG
+                if due > now:
+                    break
+                if (fed is None or fed < due) and now < due - ARRIVAL_LAG + MAX_WAIT:
+                    break  # the feed hasn't got ARRIVAL_LAG past the hour yet: wait for it
                 self._hour(c, s.next_hour, now)  # whatever has arrived by now
                 s.next_hour += timedelta(hours=1)
                 done += 1

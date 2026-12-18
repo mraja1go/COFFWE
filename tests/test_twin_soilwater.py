@@ -78,15 +78,17 @@ def test_a_silent_probe_leaves_its_block_less_certain():
 def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path):
     from coffwe.feed.ingest import psycopg_url
     from coffwe.twin.runner import TwinRunner
+    from coffwe.twin.worldstore import ensure_world
     from tests.conftest import _test_db_url
 
     url = psycopg_url(_test_db_url())
+    ensure_world(url)  # (the bushes' positions, for the per-bush twin; a reseed clears them)
     t0 = datetime.fromisoformat("2026-06-01T00:00:00+05:30")
     with psycopg.connect(url) as c:  # a few hours of readings, as ingestion would store them
         sensors = dict(c.execute("SELECT code, id FROM sensors").fetchall())
         c.execute("DELETE FROM sensor_readings")
         rows = []
-        for k in range(4 * 6):
+        for k in range(4 * 6 + 3):  # (to 06:30: the feed 20 min past 05:00's hour)
             t = t0 + timedelta(minutes=15 * k)
             for b in ("B3", "B5"):
                 v = 0.30 + 0.004 * ((k * 7) % 5 - 2)  # (a real probe's noise: a flat 0.30
@@ -102,7 +104,7 @@ def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path
             "INSERT INTO estate_clock (id, sim_time, wall_at, speed, running)"
             " VALUES (1, %s, now(), 1, false) ON CONFLICT (id) DO UPDATE SET"
             " sim_time = EXCLUDED.sim_time, wall_at = now(), speed = 1, running = false",
-            (t0 + timedelta(hours=6, minutes=30),),
+            (t0 + timedelta(hours=6, minutes=35),),
         )
         # the observed twin writes block:B5 soil_moisture for the same hour *first*: the
         # estimator's row must still go in (source is part of the key)
@@ -134,3 +136,50 @@ def test_the_twin_service_reads_postgres_and_writes_its_beliefs(db_run, tmp_path
     again = TwinRunner(url, checkpoint=tmp_path / "twin.pkl")
     assert again.start()["fresh"] is False  # resumes from its checkpoint
     assert np.isclose(again.s.soil.theta().mean(), r.s.soil.theta().mean())
+
+
+def test_the_twin_waits_for_the_feed_not_just_the_clock(db_run, tmp_path):
+    """M9: deciding an hour by the clock alone closed hours before their readings arrived
+    (at high speed, or after the clock raced ahead of the feed), and the soil-water twin
+    drifted, confident and wrong. An hour waits until the feed itself is past it -- or the
+    mast has been silent for MAX_WAIT."""
+    from coffwe.feed.ingest import psycopg_url
+    from coffwe.twin.runner import MAX_WAIT, TwinRunner
+    from coffwe.twin.worldstore import ensure_world
+    from tests.conftest import _test_db_url
+
+    url = psycopg_url(_test_db_url())
+    ensure_world(url)  # (the bushes' positions, for the per-bush twin; a reseed clears them)
+    t0 = datetime.fromisoformat("2026-06-01T00:00:00+05:30")
+
+    def clock(c, at):
+        c.execute(
+            "INSERT INTO estate_clock (id, sim_time, wall_at, speed, running)"
+            " VALUES (1, %s, now(), 1, false) ON CONFLICT (id) DO UPDATE SET"
+            " sim_time = EXCLUDED.sim_time, wall_at = now(), speed = 1, running = false",
+            (at,),
+        )
+
+    with psycopg.connect(url) as c:
+        sensors = dict(c.execute("SELECT code, id FROM sensors").fetchall())
+        c.execute("DELETE FROM sensor_readings")
+        rows = []
+        for k in range(4 * 12):  # 12 hours measured...
+            t = t0 + timedelta(minutes=15 * k)
+            late = timedelta(seconds=5) if k < 4 * 3 else timedelta(hours=30)  # ...3 delivered
+            rows.append((sensors["WX-CORE-rainfall"], t, t + late, 0.0))
+            rows.append(
+                (sensors["FS-B3-soil_moisture"], t, t + late, 0.30 + 0.004 * ((k * 7) % 5 - 2))
+            )
+        c.cursor().executemany(
+            "INSERT INTO sensor_readings (sensor_id, measured_at, received_at, value, quality,"
+            " late, seq) VALUES (%s, %s, %s, %s, 'ok', false, 0)",
+            rows,
+        )
+        clock(c, t0 + timedelta(hours=5))  # the clock is 5 h on; the feed has reached 02:45
+    r = TwinRunner(url, checkpoint=tmp_path / "twin.pkl")
+    r.start()
+    assert r.tick() == 2  # 00:00 and 01:00 (the feed is 20 min past them); 02:00 waits
+    with psycopg.connect(url) as c:
+        clock(c, t0 + timedelta(hours=3) + MAX_WAIT)  # the mast silent for MAX_WAIT past 02:00
+    assert r.tick() >= 1  # ...so 02:00 goes ahead without it
