@@ -57,10 +57,10 @@ what broke, what was fixed, and what is left to decide.
 | Finding | Evidence | Likely cause | Fix, and its cost |
 |---|---|---|---|
 | **Soil water overconfident after a cold start in the dry season** | fresh run: inside ±2σ only 35% (10% by day 60); bias grows +0.007 → +0.021 while ±σ shrinks 0.016 → 0.006. Live estate: 90%, error 0.005 | the twin learns each probe's bias after heavy rain; started in December it can't, and the ensemble's spread collapses with no rain to stir it | variance inflation for the probe biases (and a floor on spread) in `twin/soilwater.py`. *Changes the twin's fingerprint: the live twin rebuilds from scratch on its next restart* |
-| **Soil-water forecast 4–6× its test error**, fresh *and* live | 0.017 / 0.013 against 0.003 / 0.004 on test, same months | on the fresh run, the twin's estimate above; on the live estate the estimate is good, so the model itself has drifted: it was trained before M8 and the plant life cycle changed the simulator | retrain the M6 models on today's simulator (`python -m coffwe.ml factory` then `train`, roughly an hour) |
-| **Cherry ripening forecast 2.5× its test error** on the fresh run (passes live) | 87.5 kg against 35.5 | built on the twin's crop estimate, which a cold-started twin gets wrong | warm the twin before trusting it; retraining helps too |
-| **Machine breakdown forecast 1.8–2.2× its test Brier** | 0.045 / 0.041 against 0.024 / 0.019 | rare events; drift since training | retrain; consider judging it by ranking (AUC), as it was chosen |
-| **Hive stores forecast 5× on the live estate** (passes on the fresh run) | 0.193 against 0.038 | the live estate's hives are in a long dearth; drift | retrain |
+| **Soil-water forecast 4–6× its test error**, fresh *and* live | 0.017 / 0.013 against 0.003 / 0.004 on test, same months | the model predicts the *change* from the twin's soil estimate, so it inherits that estimate's error. Live, over 90 days, it beat "no change" by 26% (0.0124 against 0.0168), but the twin's estimate was itself off by 0.012 at forecast time (0.016–0.018 too wet in Oct–Nov; good again by January, when M9 looked) | fix the twin's soil filter (above). *Not* a retrain: see the note below |
+| **Cherry ripening forecast 2.5× its test error** on the fresh run (passes live) | 87.5 kg against 35.5 | built on the twin's crop estimate, which a cold-started twin gets wrong | warm the twin before trusting it |
+| **Machine breakdown forecast 1.8–2.2× its test Brier** | 0.045 / 0.041 against 0.024 / 0.019 | rare events: even on its test seasons it barely beats the base rate (Brier skill −0.4%); it was chosen for ranking (AUC), not for its chances | judge it by ranking; a better model needs better inputs, not a retrain |
+| **Hive stores forecast 5× on the live estate** (passes on the fresh run) | 0.193 against 0.038 | the live estate's hives are in a long dearth, beyond what the training seasons saw | more varied training seasons (a longer dearth); not a retrain on the same seasons |
 | **Cow weight overconfident** | inside ±2σ 71% fresh, 45% live | the weight filter's process noise is too small between monthly weigh-ins | larger process noise in `twin/livestock.py` (*fingerprint: live twin rebuilds*) |
 | **Per-bush twin finds 59% of rust-sick bushes** (target 80%) | people alone 7%; false alarms 5.5% | the drone sees little under 85–100% shade (it caught 29%); the rover reached ~12,000 of 30,000 bushes in these weeks | more rover time, or the drone's flags trusted more; the live estate (months of looks) found 99% at its peak |
 | **Rain: the live twin no worse than the district forecast?** No: worse (1.25 against 0.94) | fresh run: twin 0.37 against district 0.50 | the live estate's weather has been changed by your Nature controls; drift | retrain; check Nature controls in that window |
@@ -68,6 +68,16 @@ what broke, what was fixed, and what is left to decide.
 | **What-if from the truth expected 4.6% more cherry than was picked** (belief range covered it) | 43,231 against 44,621–45,509 | what-if copies run without the people-level agents (20× faster); the agents pick a little less | calibrate the fast picking to the agents' rate |
 | **Memory 1.9 GB** against the free e2-micro VM's 1 GB | peak over the run | simulator (45,000 plants) + twin ensembles + sensors in one machine | split the simulator from the twin for the cloud, or a different free shape (Phase 9 work) |
 | **Lag spikes at 1,800×** (worst 9.7 estate hours, median 0) | 15% of samples over 4 h, all through the run | a day's closing work and the nightly forecasts take up to ~20 wall seconds | none needed at 1×; run validations at 900× |
+
+**Note, 18 December: the models were retrained, and nothing changed.** M9 first blamed
+several forecast misses on drift since training ("the simulator changed after M6"). Rebuilding
+all 30 training seasons on today's simulator gave datasets byte-for-byte identical to the old
+ones for soil water, picking, hives, machines and yield (M8's machines are off in the
+simulator's default mode, which the data factory runs); only the pest dataset's three scouting
+columns differed. Every retrained model scored the same on its test seasons, to four decimal
+places (rust −1%, borer +1%). So the drift explanation was wrong: the misses come from the
+twin's own estimates (soil water, the crop after a cold start) and from conditions the training
+seasons didn't cover. The old models and datasets are kept in `data/ml/v1-m6/`.
 
 ## What passed
 
