@@ -33,6 +33,9 @@ def main() -> None:
         print(f"placed {build_world(url, day):,} entities (workers as on {day})")
     elif args.command == "run":
         import os
+        import signal
+        import sys
+        from pathlib import Path
 
         from dotenv import load_dotenv
 
@@ -40,7 +43,13 @@ def main() -> None:
         from coffwe.twin.runner import TwinRunner
 
         load_dotenv()
-        TwinRunner(psycopg_url(os.environ["DATABASE_URL"])).run()
+        # M9: the checkpoint lives under the working folder, like every other state file. (Its
+        # default was an absolute path into the repository, so a second estate -- the M9
+        # validation run -- wrote its twin over the live estate's twin.)
+        checkpoint = Path("data/twin/twin.pkl").resolve()
+        # A stop (SIGTERM from the live service) exits cleanly, so the twin saves its state.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        TwinRunner(psycopg_url(os.environ["DATABASE_URL"]), checkpoint=checkpoint).run()
     elif args.command == "serve":
         import uvicorn
 

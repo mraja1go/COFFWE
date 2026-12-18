@@ -106,6 +106,7 @@ def main() -> None:
     r.add_argument("--no-twin", action="store_true", help="don't start the twin's estimators")
     r.add_argument("--host", default="127.0.0.1")
     r.add_argument("--port", type=int, default=8000)
+    r.add_argument("--seed", type=int, default=42, help="for a fresh estate (M9 validation)")
     args = parser.parse_args()
 
     import uvicorn
@@ -118,7 +119,7 @@ def main() -> None:
     db_url = os.environ["DATABASE_URL"]
     stop_leftovers()
     procs = [] if args.no_sensors else start_sensor_services()
-    live = LiveEstate(db_url, sensors=not args.no_sensors)
+    live = LiveEstate(db_url, sensors=not args.no_sensors, seed=args.seed)
     print("Starting the estate (first run: simulating 2026 up to today, ~30 s)...")
     try:
         info = live.start(fresh=args.fresh, speed=args.speed, catch_up=args.catch_up)

@@ -64,8 +64,42 @@ def test_bad_messages_go_to_the_dead_letter_queue_not_the_floor():
     r, _ = reading(sensor="FS-B9-nonexistent")
     ing.handle("coffwe/v1/B9/FS-B9/x", r.model_dump_json().encode())
     ing.handle("coffwe/v1/B1/FS-B1/status", b"sleepy")
+    assert ing.stats["rejected"] == 3 and ing.stats["held_for_catalog"] == 1  # (unknown: held)
+    _reload(ing, ing.catalog)  # still unknown after a reload: now rejected
     assert ing.stats["rejected"] == 4 and len(ing._batch.rejects) == 4
     assert ing._batch.cols[0] == []
+
+
+def _reload(ing: Ingestor, catalog: Catalog) -> None:
+    """Run the catalog reload with a stand-in database that returns `catalog`."""
+
+    async def load(cls, conn):
+        return Catalog(dict(catalog.sensors), dict(catalog.stations), dict(catalog.station_status))
+
+    class Conn:
+        async def commit(self):
+            pass
+
+    real = Catalog.load
+    Catalog.load = classmethod(load)
+    try:
+        ing._catalog_loaded = -1e9
+        asyncio.run(ing.reload_catalog_if_needed(Conn()))
+    finally:
+        Catalog.load = real
+
+
+def test_readings_from_sensors_registered_after_startup_are_not_lost():
+    """M9: on a new database, ingestion starts before the estate registers its sensors."""
+    ing = offline_ingestor()
+    ing.catalog = Catalog(sensors={}, stations={}, station_status={})  # (empty at start-up)
+    r, _ = reading()
+    ing.handle("coffwe/v1/B1/FS-B1/soil_moisture", r.model_dump_json().encode())
+    ing.handle("coffwe/v1/B1/FS-B1/status", b"online")
+    assert ing.stats["rejected"] == 0 and ing._batch.cols[0] == []
+    _reload(ing, offline_ingestor().catalog)  # (the sensors are registered now)
+    assert ing._batch.cols[0] == [7] and ing.stats["rejected"] == 0
+    assert ing.stats["catalog_reloads"] == 1 and not ing._unknown
 
 
 def test_seq_gaps_count_missing_messages_and_status_repeats_are_ignored():

@@ -88,3 +88,14 @@ def test_a_replant_order_digs_out_the_dead_first(december):
     p.replant(j, e.day, "your order")
     assert [x for x, _ in _events(e, str(p.tag[j]))][-3:] == ["died", "uprooted", "replanted"]
     assert p.alive[j] and j not in p.uprooted
+
+
+def test_estate_now_at_the_end_of_a_day():
+    """M9: between the day's last hour and its close, hour is 24 -- that's 00:00 tomorrow."""
+    from datetime import date, datetime
+    from types import SimpleNamespace
+
+    from coffwe.sim.estate import IST_ZONE, Estate
+
+    e = SimpleNamespace(day=date(2027, 1, 31), hour=24)
+    assert Estate.now.fget(e) == datetime(2027, 2, 1, 0, 0, tzinfo=IST_ZONE)

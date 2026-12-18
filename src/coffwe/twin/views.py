@@ -396,7 +396,8 @@ def _mae(a, b) -> float | None:
     return float(np.mean(np.abs(a[ok] - b[ok]))) if ok.any() else None
 
 
-SCORED = {  # model -> (what it forecasts, unit or "probability")
+# (named apart from SCORED above: one name for both silently broke the twin score in M6b)
+FORECAST_SCORED = {  # model -> (what it forecasts, unit or "probability")
     "weather_tmax": ("Max temperature", "°C"),
     "weather_tmin": ("Min temperature", "°C"),
     "weather_rain_mm": ("Rain", "mm"),
@@ -511,7 +512,7 @@ def forecast_score(db_url: str, now: datetime, days: int = 90) -> dict:
                 "SELECT day, split_part(tag, '-', 1) || '-' || split_part(tag, '-', 2),"
                 " avg((rust_class >= 2)::int)::float, avg(bored_of_30 / 30.0)::float"
                 " FROM plant_observations WHERE day >= %s AND source IN ('person', 'rover')"
-                " GROUP BY 1, 2",
+                " GROUP BY 1, 2 ORDER BY 1",
                 (since,),
             ).fetchall(),
             columns=["day", "unit", "rust", "bored"],
@@ -526,9 +527,9 @@ def forecast_score(db_url: str, now: datetime, days: int = 90) -> dict:
 
     out = []
     for model, g in f.groupby("model"):
-        if model not in SCORED:
+        if model not in FORECAST_SCORED:
             continue
-        name, unit = SCORED[model]
+        name, unit = FORECAST_SCORED[model]
         prob = unit == "probability"
         yt, yr = [], []
         district = []
@@ -559,6 +560,15 @@ def forecast_score(db_url: str, now: datetime, days: int = 90) -> dict:
                 tv = float(np.nanmax(vals) >= thr) if not all(np.isnan(vals)) else np.nan
                 sc = scout[(scout.unit == e.split(":")[1]) & scout.day.isin(win)][col]
                 rv = float(sc.max() >= thr) if len(sc) else np.nan
+                # The models answer "will a block still below the threshold cross it?" (that's
+                # what they were trained on). A block already above has nothing to forecast:
+                # grading it scored "1% chance" against a certain "yes" (M9 found rust's Brier
+                # 0.30 was all such cases; on the real question it was 0.000).
+                if t(e, attr, d0) >= thr:
+                    tv = np.nan
+                before = scout[(scout.unit == e.split(":")[1]) & (scout.day <= d0)][col]
+                if len(before) and before.iloc[-1] >= thr:
+                    rv = np.nan
             elif model == "picking_load":
                 win = [td - timedelta(days=k) for k in range(7)]
                 vals = [t(e, "ripened_kg", d) for d in win]

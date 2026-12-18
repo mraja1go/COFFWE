@@ -194,7 +194,9 @@ class Estate:
     @property
     def now(self) -> datetime:
         """The start of the next hour this estate will simulate (IST)."""
-        return datetime.combine(self.day, time(self.hour), tzinfo=IST_ZONE)
+        # (hour is briefly 24 between the day's last hour and the day's close: that is 00:00
+        # tomorrow. M9 found the web app reading it at that moment and failing.)
+        return datetime.combine(self.day, time(0), tzinfo=IST_ZONE) + timedelta(hours=self.hour)
 
     # --- stepping ----------------------------------------------------------------------
 

@@ -1302,7 +1302,7 @@ class EstateTools:
 
             est = latest_estimates(self.db_url, now)
             sc = score(est, self.live.truth_snapshot())
-            out["twin_estimates_vs_truth"] = sc.get("categories")
+            out["twin_estimates_vs_truth"] = sc.get("summary")
         out["brains"] = (
             "the twin's filters (soil water, crop, cows, hives, per plant), its sensor diagnosis, "
             "reconciliation, alerts, 15 ML forecast models (weather, soil, pests, picking, yield, "

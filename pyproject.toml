@@ -12,6 +12,7 @@ dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.165.0",
     "google-cloud-pubsub>=2.44.0",
+    "joblib>=1.6.0",
     "numpy>=2.5.5",
     "ollama>=0.6.5",
     "paho-mqtt>=2.2.0",

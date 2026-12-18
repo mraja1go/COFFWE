@@ -23,7 +23,9 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[3]
 ACL_FILE = ROOT / "infra" / "mosquitto" / "acl"
-DATA_DIR = ROOT / "data" / "mosquitto"
+DATA_DIR = Path(
+    os.environ.get("COFFWE_MOSQUITTO_DIR") or ROOT / "data" / "mosquitto"
+)  # (M9: a second broker)
 ENV_FILE = ROOT / ".env"
 ROLES = ("devices", "ingest", "admin")
 DEFAULT_PORT = 1883

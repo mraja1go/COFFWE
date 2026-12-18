@@ -144,6 +144,43 @@ class Ingestor:
     _seq: dict[int, int] = field(default_factory=dict)
     _last_refresh_day: object = None
     _clock_dirty: bool = False
+    # Messages naming a sensor or station not in the catalog yet. On a brand-new database the
+    # catalog is loaded before the estate has registered its sensors (M9 found every reading
+    # rejected), so these wait for a catalog reload instead of being rejected at once.
+    _unknown: list = field(default_factory=list)
+    _catalog_loaded: float = 0.0
+    _retrying: bool = False
+
+    RELOAD_EVERY_S = 10.0
+    MAX_UNKNOWN = 200_000
+
+    def _hold(self, topic: str, payload: bytes) -> bool:
+        """Keep a message for after the next catalog reload (False: reject it now)."""
+        if self._retrying or len(self._unknown) >= self.MAX_UNKNOWN:
+            return False
+        self._unknown.append((topic, payload))
+        self.stats["held_for_catalog"] += 1
+        return True
+
+    async def reload_catalog_if_needed(self, conn: psycopg.AsyncConnection) -> None:
+        """Reload the catalog (at most every RELOAD_EVERY_S) and replay the held messages."""
+        import time
+
+        if not self._unknown or time.monotonic() - self._catalog_loaded < self.RELOAD_EVERY_S:
+            return
+        fresh = await Catalog.load(conn)
+        await conn.commit()
+        fresh.station_status.update(self.catalog.station_status)  # (keep what we've seen)
+        self.catalog, self._catalog_loaded = fresh, time.monotonic()
+        self.stats["catalog_reloads"] += 1
+        held, self._unknown = self._unknown, []
+        self._retrying = True  # (still unknown after a reload: now they're rejected)
+        try:
+            for topic, payload in held:
+                self.handle(topic, payload)
+                self.stats["messages"] -= 1  # (already counted once)
+        finally:
+            self._retrying = False
 
     def now(self, fallback: datetime) -> datetime:
         """The estate clock's current sim time (or the reading's own time, if no clock yet)."""
@@ -184,6 +221,8 @@ class Ingestor:
     def _status(self, topic: str, station: str, payload: bytes) -> None:
         state = payload.decode(errors="replace").strip()
         station_id = self.catalog.stations.get(station)
+        if station_id is None and state in ("online", "offline") and self._hold(topic, payload):
+            return
         if station_id is None or state not in ("online", "offline"):
             self._reject(topic, payload, f"bad status for {station!r}: {state!r}")
             return
@@ -245,6 +284,8 @@ class Ingestor:
             self._reject(topic, payload, f"schema: {err.errors()[0]['msg']}")
             return
         info = self.catalog.sensors.get(r.sensor)
+        if info is None and self._hold(topic, payload):
+            return
         if info is None:
             self._reject(topic, payload, f"unknown sensor {r.sensor!r}")
             return
@@ -269,6 +310,7 @@ class Ingestor:
     # --- writing ---------------------------------------------------------------------
 
     async def flush(self, conn: psycopg.AsyncConnection) -> None:
+        await self.reload_catalog_if_needed(conn)
         batch, self._batch = self._batch, Batch()
         clock, self._clock_dirty = (self.clock if self._clock_dirty else None), False
         if not len(batch) and clock is None:
@@ -343,6 +385,9 @@ class Ingestor:
     async def run(self) -> Counter:
         async with await psycopg.AsyncConnection.connect(self.db_url) as conn:
             self.catalog = await Catalog.load(conn)
+            import time
+
+            self._catalog_loaded = time.monotonic()
             await conn.commit()
             async with aiomqtt.Client(
                 self.host,

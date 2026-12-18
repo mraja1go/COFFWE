@@ -210,3 +210,20 @@ def test_second_opinion_features_look_one_reading_behind():
     assert spike.d_prev == pytest.approx(10.6) and spike.d_next == pytest.approx(-10.5)
     assert x[x.value == 20.4].run.max() == 4
     assert np.isfinite(x.roll_sd).all()
+
+
+def test_the_twin_score_grades_estimates_against_the_truth():
+    """M9 found Twin -> Score empty since M6b: a second `SCORED` (forecast models) in views.py
+    replaced the (kind, attribute) map, so no estimate was ever graded."""
+    from coffwe.twin.views import SCORED, score
+
+    assert ("block", "soil_moisture") in SCORED
+    est = {
+        "block:B1": {"soil_moisture": {"value": 0.30, "sd": 0.01}},
+        "animal:C01": {"milk_l_day": {"value": 9.0, "sd": 0.2}},
+    }
+    truth = {"block:B1": {"soil_moisture": 0.31}, "animal:C01": {"milk_l_day": 10.0}}
+    s = score(est, truth)
+    assert len(s["rows"]) == 2
+    assert s["summary"]["Soil water (m³/m³)"]["coverage_2sd"] == 1.0  # (0.01 off, inside ±0.02)
+    assert s["summary"]["Milk (L/day)"]["coverage_2sd"] == 0.0  # (1 L off, outside ±0.4)

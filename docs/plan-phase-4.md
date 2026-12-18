@@ -71,6 +71,8 @@ _Agreed 2026-11-27; **revised 2026-12-01** after your review of the first map. T
 
 **M9 — Validate and close.** (decided 2026-12-09) An end-to-end validation, both on a **fresh full-pipeline run** (new seed, separate database, simulator -> sensors and scouting machines -> MQTT -> database -> twin -> forecasts -> what-if, at high speed over months, checkpointed; one command reruns it) and on the **live estate's** history. Covers simulator realism, the pipeline and the twin, forecasts and what-if hindsight (does what happened fall inside the what-if's range, from a checkpoint months back?), and cost and performance against the GCP free tier. A committed report plus a chart web page, with a pass/fail per check. Phase 4 complete.
 
+**(M9 done 2026-12-17: 61 of 76 checks pass; six bugs fixed; see docs/phase4-m9-findings.md.)**
+
 ## Done when
 
 - The estate lives continuously; you can watch it in 3D down to a single plant, change how it's run, and see the consequences — and the twin follows.
