@@ -672,6 +672,13 @@ class Estate:
                 {"day": day, "block_code": block, "action": f"{product} (order)", "scouted": None}
             )
             return {"sprayed": block, "product": product}
+        if action == "glean":  # Phase 5: the field gang collects a block's fallen berries
+            season = day.year if day.month <= 6 else day.year + 1
+            self.pests.glean(a["block"], season)
+            self.manager.ipm_log.append(
+                {"day": day, "block_code": a["block"], "action": "gleaning", "scouted": None}
+            )
+            return {"gleaned": a["block"]}
         if action == "service":
             m = self.machines.machines[a["asset"]]
             if m.status == "faulty":

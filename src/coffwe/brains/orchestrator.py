@@ -22,7 +22,8 @@ from coffwe.brains.core import Brain, Proposal
 from coffwe.brains.situation import Situation
 
 REJECTED_DAYS = 3
-FIELD_GANGS_PER_DAY = 3  # spray / glean / feeding jobs the gangs can take on in a day
+FIELD_GANGS_PER_DAY = 3  # spray / glean jobs the field gangs can take on in a day
+MECHANIC_JOBS_PER_DAY = 2  # machine services the workshop can do in a day
 
 
 def _day(p: Proposal):
@@ -36,6 +37,7 @@ def capacities(sit: Situation) -> dict[str, float]:
     cap = {
         "pickers": float(sit.pickers_available(sit.tomorrow)),
         "field_gang": float(FIELD_GANGS_PER_DAY),
+        "mechanic": float(MECHANIC_JOBS_PER_DAY),
     }
     # water: what the reservoir holds (from its level probe) above the reserve to keep
     held = sit.reservoir_m3

@@ -1316,7 +1316,8 @@ class EstateTools:
             if what == "forecasts":
                 q = (
                     "SELECT model, entity, target_day, round(value::numeric, 3)::float AS value, lo, hi FROM twin_forecasts"
-                    " WHERE made_on = (SELECT max(made_on) FROM twin_forecasts WHERE made_on <= %s)"
+                    " WHERE (model, made_on) IN (SELECT model, max(made_on) FROM twin_forecasts"
+                    " WHERE made_on <= %s GROUP BY model)"
                 )
                 args: list = [now.date()]
                 if model:

@@ -78,11 +78,14 @@ class Situation:
 
     @cached_property
     def forecasts(self) -> dict[str, list[dict]]:
-        """model -> rows of the latest night's forecasts."""
+        """model -> rows of each model's latest forecasts."""
         out: dict = {}
         for m, e, t, v, lo, hi, d in self.rows(
+            # (each model's own latest night: the hourly second opinion would otherwise hide the
+            # nightly forecasts behind today's date)
             "SELECT model, entity, target_day, value, lo, hi, detail FROM twin_forecasts"
-            " WHERE made_on = (SELECT max(made_on) FROM twin_forecasts WHERE made_on <= %s)",
+            " WHERE (model, made_on) IN (SELECT model, max(made_on) FROM twin_forecasts"
+            " WHERE made_on <= %s GROUP BY model)",
             (self.today,),
         ):
             out.setdefault(m, []).append(

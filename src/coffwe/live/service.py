@@ -530,7 +530,7 @@ def validate_order(p: dict) -> None:
     if "block" in p and p["block"] not in blocks and p["block"] != "all":
         raise ValueError(f"unknown block {p['block']!r}")
     if (
-        p.get("action") in ("irrigate", "spray", "pick", "replant", "fertilize")
+        p.get("action") in ("irrigate", "spray", "glean", "pick", "replant", "fertilize")
         and "block" not in p
     ):
         raise ValueError(f"order {p['action']!r} needs a block")

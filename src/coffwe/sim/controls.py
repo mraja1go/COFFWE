@@ -139,6 +139,7 @@ NATURE_KINDS = {
 DAY_ORDERS = {"irrigate", "pick"}
 ORDERS = DAY_ORDERS | {
     "spray",
+    "glean",  # Phase 5: collect a block's fallen berries (the Pest brain's field hygiene)
     "service",
     "hive",
     "replant",

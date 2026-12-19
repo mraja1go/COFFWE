@@ -571,7 +571,8 @@ class BeeModel:
         min_kg = pol.get("honey_min_kg", HARVEST_MIN_KG)
         leave = pol.get("honey_leave_kg", HARVEST_LEAVE_KG)
         gap = pol.get("honey_min_gap_days", HARVEST_MIN_GAP_DAYS)
-        for c in self.living():
+        brain = pol.get("brain_herd", "off") != "off"  # Phase 5: the brain harvests and feeds
+        for c in [] if brain else self.living():
             since = (day - self.last_harvest.get(c.hive_code, date.min)).days
             if c.stores_kg >= min_kg and since >= gap:
                 kg = round(c.stores_kg - leave, 2)
@@ -591,7 +592,7 @@ class BeeModel:
                         "harvested_by_code": BEEKEEPER_CODE,
                     }
                 )
-        if pol.get("sugar_feeding"):  # sugar syrup for colonies short of stores
+        if pol.get("sugar_feeding") and not brain:  # sugar syrup for colonies short of stores
             for c in self.living():
                 if c.stores_kg < pol["sugar_feed_below_kg"]:
                     c.stores_kg += pol["sugar_feed_kg"]

@@ -1285,7 +1285,7 @@ const describeOrder = (o) => ({
   spray: `spray ${o.product} on ${o.block}`, fertilize: `${o.kg_per_ha} kg/ha ${o.product} on ${o.block}`,
   irrigate: `irrigate ${o.block} with ${o.mm} mm`, pick: `${o.pickers} pickers to ${o.block}`,
   replant: `replant the gaps in ${o.block}`, soil_test: `soil test ${o.block === "all" ? "every block" : o.block}`,
-  service: `service ${o.asset}`, hive: `${o.do} hive ${o.hive}`,
+  service: `service ${o.asset}`, hive: `${o.do} hive ${o.hive}`, glean: `glean ${o.block} (collect the fallen berries)`,
   sensor_service: `${o.job} ${o.sensor || o.station}` })[o.action] || JSON.stringify(o);
 
 async function loadAdvice() {

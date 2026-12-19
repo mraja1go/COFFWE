@@ -247,6 +247,8 @@ class BaselineManagement:
         if day.day == 1:  # fresh pheromone lures in every trap, monthly
             use("CBB-LURE", sum(pests.traps.values()), None, "monthly lure replacement")
 
+        if self.handed_over("pest"):
+            return  # the Pest brain decides sprays and gleaning (the lures above stay routine)
         sprayable = rain_mm < SPRAY_MAX_RAIN_MM
         is_scouting_day = day.weekday() == 5
         for b in BLOCKS:

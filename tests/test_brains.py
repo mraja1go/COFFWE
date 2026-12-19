@@ -274,3 +274,113 @@ def test_advising_sends_nothing_and_a_rejection_is_respected(conn, monkeypatch):
     s = O.run(conn, sit.now, [ToyBrain()], lambda p: pytest.fail("advise must not send"))
     assert s["proposed"] == 1  # (you said no to B3: it isn't proposed again for 3 days)
     assert np.isclose(s["refreshed"], 1)
+
+
+# --- M3: the Pest and Herd brains ------------------------------------------------------------
+
+
+def test_the_pest_and_herd_handovers_stop_the_baselines_own_jobs():
+    from coffwe.sim.livestock import BeeModel
+    from coffwe.sim.management import BaselineManagement
+    from coffwe.sim.rng import stream
+
+    m = BaselineManagement()
+    m.pol = {"brain_pest": "act", "ipm": True}
+
+    class Pests:
+        trapping, traps = False, {}
+
+    m.ipm(date(2027, 12, 4), None, Pests(), None, date(2030, 1, 1), 0.0, None)  # (a Saturday)
+    assert m.ipm_log == []  # no sprays, no gleaning: the brain decides
+    bees = BeeModel(stream(1, "bees"), date(2026, 11, 25))
+    for c in bees.living():
+        c.stores_kg = 5.0
+    bees.pol = {"brain_herd": "act", "hive_round_day": 5, "sugar_feeding": True,
+                "sugar_feed_below_kg": 9.0, "sugar_feed_kg": 0.5}  # fmt: skip
+    bees._keeper(date(2026, 11, 28), None, 0.0)  # (a Saturday)
+    assert bees.harvests == [] and not getattr(bees, "feedings", [])
+
+
+def test_beauveria_from_scouting_bordeaux_only_in_infection_weather_and_never_before_rain():
+    from coffwe.brains.pest import PestBrain
+
+    today = date(2027, 9, 14)
+    est = {
+        (f"crop:B{i}-{v}", k): (500.0, 50.0)
+        for i in range(1, 11)
+        for v in ("AR", "RB")
+        for k in ("hanging_kg", "green_kg")
+    }
+    scouting = [
+        ("B8", "AR", 0.20, 0.12, 40)
+    ]  # 20% of bushes rusty (grade 2+), 12% of berries bored
+    sit = FakeSit(
+        today, estimates=est, forecasts=dry_rain(today), rows={"plant_observations": scouting}
+    )
+    ps = {p.params.get("product"): p for p in PestBrain().propose(sit) if p.params["block"] == "B8"}
+    assert ps["beauveria"].urgency == "urgent"  # (12% bored: over twice the 5% threshold)
+    assert "bordeaux" not in ps  # (no infection weather: Bordeaux would be wasted)
+    sit.alerts = [{"entity": "block:B8", "kind": "rust weather"}]
+    assert any(p.params.get("product") == "bordeaux" for p in PestBrain().propose(sit))
+    wet = FakeSit(
+        today, estimates=est, forecasts=dry_rain(today, 12.0), rows={"plant_observations": scouting}
+    )
+    wet.alerts = sit.alerts
+    assert not PestBrain().propose(wet)  # (it would wash off)
+
+
+FakeSit.alerts = []
+
+
+def test_the_copper_cap_sends_a_sixth_bordeaux_to_you():
+    from coffwe.brains.pest import PestBrain
+
+    today = date(2027, 9, 14)
+    sprays = [("B8", "bordeaux", date(2027, m, 1)) for m in (2, 3, 4, 5)]
+    sit = FakeSit(today, rows={"ipm_log": sprays})
+    p = Proposal(
+        "pest",
+        "bordeaux",
+        "Bordeaux B8",
+        "",
+        "act",
+        {"action": "spray", "block": "B8", "product": "bordeaux"},
+        datetime(2027, 9, 15, 7, tzinfo=IST),
+        "spray:B8:bordeaux",
+    )
+    assert "copper" in PestBrain().limits(sit, p)  # (spray no. 5: ~25 kg copper sulphate a hectare)
+    assert PestBrain().limits(FakeSit(today, rows={"ipm_log": sprays[:2]}), p) is None
+
+
+def test_herd_feeds_short_hives_services_risky_machines_and_minds_the_pulper():
+    from coffwe.brains.herd import HerdBrain
+
+    today = date(2027, 12, 14)
+    est = {("hive:HV-01", "stores_kg"): (0.25, 0.1), ("hive:HV-02", "stores_kg"): (2.0, 0.2)}
+    fc = dry_rain(today) | {
+        "hive_stores": [{"entity": "hive:HV-01", "day": today, "value": 0.1, "detail": {}}],
+        "machine_failure": [{"entity": "asset:PULPER-01", "day": today, "value": 0.6, "detail": {}},
+                            {"entity": "asset:TILLER-01", "day": today, "value": 0.3, "detail": {}}],
+    }  # fmt: skip
+    sit = FakeSit(today, policy={"sugar_feeding": False}, estimates=est, forecasts=fc,
+                  rows={"bee_colonies": [("HV-01",), ("HV-02",)]})  # fmt: skip
+    ps = {p.title: p for p in HerdBrain().propose(sit)}
+    feed = next(p for t, p in ps.items() if t.startswith("Feed HV-01"))
+    assert feed.urgency == "urgent" and "no sugar feeding" in feed.outside_limits
+    assert not any(t.startswith("Feed HV-02") for t in ps)
+    pulper = ps["Service PULPER-01 tomorrow"]
+    assert pulper.urgency == "urgent" and "needed this time of year" in pulper.outside_limits
+    assert ps["Service TILLER-01 tomorrow"].outside_limits is None
+    sit.alerts = [{"entity": "asset:PULPER-01", "kind": "broken down"}]
+    repair = next(p for p in HerdBrain().propose(sit) if p.title.startswith("Repair PULPER-01"))
+    assert repair.outside_limits is None  # (a repair of a broken pulper goes ahead)
+
+
+def test_the_glean_order_is_a_checked_order():
+    from coffwe.live.service import validate_order
+    from coffwe.sim.controls import ORDERS
+
+    assert "glean" in ORDERS
+    validate_order({"action": "glean", "block": "B4"})
+    with pytest.raises(ValueError):
+        validate_order({"action": "glean"})
