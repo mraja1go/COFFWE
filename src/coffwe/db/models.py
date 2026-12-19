@@ -1500,3 +1500,45 @@ class TwinPlant(Base):
     borer_sd: Mapped[float]
     last_seen: Mapped[date | None]
     seen_by: Mapped[str | None] = mapped_column(String(32))
+
+
+class BrainProposal(Base):
+    """Phase 5: an action an AI brain proposed -- and what became of it. Routed to the Inbox
+    (a person approves, edits or rejects it) or, when the brain may act and it is within its
+    limits, sent as an order straight away. Every decision stays here, with its evidence."""
+
+    __tablename__ = "brain_proposals"
+    __table_args__ = (
+        Index("ix_brain_proposals_status", "status"),
+        Index("ix_brain_proposals_made", "made_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # estate time
+    brain: Mapped[str] = mapped_column(String(16))  # water / harvest / pest / herd
+    rule: Mapped[str] = mapped_column(String(48))
+    key: Mapped[str] = mapped_column(String(96))  # what it is about, to dedupe: "irrigate:B7"
+    title: Mapped[str] = mapped_column(String(160))
+    evidence: Mapped[str] = mapped_column(Text)
+    urgency: Mapped[str] = mapped_column(String(8))  # urgent / act / watch
+    params: Mapped[dict] = mapped_column(JSONB)  # the order: {"action": "irrigate", ...}
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # when the job is for
+    route: Mapped[str] = mapped_column(String(8))  # inbox / auto
+    why_inbox: Mapped[str | None] = mapped_column(String(160))  # e.g. "outside the limits: ..."
+    status: Mapped[str] = mapped_column(String(12))  # pending/approved/rejected/sent/expired/failed
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(32))  # "you" / "brain (within limits)"
+    control_id: Mapped[int | None]  # the order it became
+    detail: Mapped[dict] = mapped_column(JSONB, server_default="{}")  # numbers behind it, notes
+
+
+class BrainRun(Base):
+    """Each time the orchestrator ran: when, which brains at which level, what came of it."""
+
+    __tablename__ = "brain_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # estate time
+    kind: Mapped[str] = mapped_column(String(12))  # nightly / hourly
+    levels: Mapped[dict] = mapped_column(JSONB)  # {"water": "act", ...}
+    summary: Mapped[dict] = mapped_column(JSONB, server_default="{}")  # counts, conflicts, errors

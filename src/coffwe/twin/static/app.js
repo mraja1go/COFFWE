@@ -2309,3 +2309,80 @@ $("ask-go").addEventListener("click", async () => {
   if (answer) ASK.history.push({ role: "user", content: q }, { role: "assistant", content: answer });
   ASK.busy = false; $("ask-go").disabled = false;
 });
+
+
+// --- Phase 5: the AI brains and the Inbox (📥) ---------------------------------------------
+
+const BRAIN_LEVELS = ["off", "advise", "act"];
+async function inboxCount() {
+  try {
+    const s = await (await fetch("/api/brains")).json();
+    const n = Object.values(s.pending || {}).reduce((a, b) => a + b, 0);
+    $("inbox-count").textContent = n; $("inbox-count").hidden = !n;
+    return s;
+  } catch (e) { return null; }
+}
+setInterval(inboxCount, 60000);
+inboxCount();
+
+const pEsc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function orderText(p) {
+  const q = p.params || {};
+  return typeof describeOrder === "function" ? describeOrder(q) : JSON.stringify(q);
+}
+
+async function renderInbox() {
+  const s = await inboxCount();
+  if (s) {
+    $("brains-table").innerHTML = `<table class="score"><tr><th>Brain</th><th>What it decides</th><th>Level</th></tr>` +
+      s.brains.map((b) => `<tr><td><b>${pEsc(b.title)}</b><div class="muted small">${b.rules.map((r) => pEsc(r.name.replaceAll("_", " "))).join(" · ")}</div></td><td class="small">${pEsc(b.about)}</td>
+        <td><select data-brain="${b.name}">${BRAIN_LEVELS.map((l) => `<option ${l === b.level ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("") + `</table>`;
+    const l = s.last_run;
+    $("brains-last").textContent = l ? `last plan ${fmtTime(l.at)} (${l.kind}): ${l.summary.sent || 0} sent, ${l.summary.inbox || 0} to you` +
+      (l.summary.errors && Object.keys(l.summary.errors).length ? ", errors: " + JSON.stringify(l.summary.errors) : "") : "no plan yet";
+  }
+  const pend = (await (await fetch("/api/brains/proposals?status=pending")).json()).proposals;
+  const box = $("inbox-pending");
+  box.innerHTML = pend.length ? "" : `<p class="note">Nothing waiting.</p>`;
+  for (const p of pend) {
+    const card = el("div", { className: "card" });
+    const editable = Object.entries(p.params).filter(([k, v]) => k !== "action" && typeof v === "number");
+    card.innerHTML = `<div><span class="badge urg-${p.urgency}">${p.urgency}</span> <b>${pEsc(p.title)}</b></div>
+      <div class="muted small">${pEsc(p.brain)} brain · ${pEsc(p.rule.replaceAll("_", " "))} · for ${fmtTime(p.start_at)} · proposed ${fmtTime(p.made_at)}</div>
+      <div class="ev">${pEsc(p.evidence)}</div>
+      ${p.why_inbox ? `<div class="why">Why it's here: ${pEsc(p.why_inbox)}</div>` : ""}
+      <div class="edit">${editable.map(([k, v]) => `<label>${pEsc(k)} <input type="number" data-k="${k}" value="${v}"></label>`).join("")}
+        <button class="primary" data-v="approve" type="button">Approve: send the order</button><button data-v="reject" type="button">Reject</button></div>`;
+    card.querySelectorAll("button[data-v]").forEach((b) => b.addEventListener("click", async () => {
+      try {
+        if (b.dataset.v === "approve") {
+          const params = {};
+          card.querySelectorAll("input[data-k]").forEach((i) => { params[i.dataset.k] = Number(i.value); });
+          await post(`/api/brains/proposals/${p.id}/approve`, { params });
+        } else {
+          await post(`/api/brains/proposals/${p.id}/reject`, { reason: "" });
+        }
+        renderInbox();
+      } catch (e) { alert(e.message); }
+    }));
+    box.append(card);
+  }
+  const recent = (await (await fetch("/api/brains/proposals?status=all&limit=40")).json()).proposals.filter((p) => p.status !== "pending");
+  $("inbox-recent").innerHTML = recent.length ? `<table class="score"><tr><th>When</th><th>What</th><th>Outcome</th></tr>` + recent.map((p) =>
+    `<tr><td class="small">${fmtTime(p.decided_at || p.made_at)}</td><td class="small"><b>${pEsc(p.title)}</b><div class="muted">${pEsc(p.brain)} · ${pEsc(p.rule.replaceAll("_", " "))}</div></td>
+     <td class="small">${{ sent: "✓ sent", rejected: "✗ rejected", failed: "⚠ refused", expired: "expired", superseded: "superseded" }[p.status] || p.status}${p.decided_by ? ` <span class="muted">by ${pEsc(p.decided_by)}</span>` : ""}${p.control_id ? ` · order #${p.control_id}` : ""}${p.detail && p.detail.why_failed ? `<div class="muted">${pEsc(p.detail.why_failed)}</div>` : ""}</td></tr>`).join("") + `</table>` : `<p class="note">Nothing yet.</p>`;
+}
+$("open-inbox").addEventListener("click", () => {
+  $("inbox").hidden = !$("inbox").hidden;
+  if (!$("inbox").hidden) renderInbox();
+});
+$("brains-apply").addEventListener("click", async () => {
+  const body = {};
+  document.querySelectorAll("#brains-table select[data-brain]").forEach((s) => { body[s.dataset.brain] = s.value; });
+  try { await post("/api/brains/levels", body); renderInbox(); } catch (e) { alert(e.message); }
+});
+$("brains-run").addEventListener("click", async () => {
+  $("brains-run").disabled = true;
+  try { await post("/api/brains/run", {}); renderInbox(); } catch (e) { alert(e.message); }
+  $("brains-run").disabled = false;
+});

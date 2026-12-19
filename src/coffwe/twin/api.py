@@ -21,6 +21,7 @@ the estate clock, never the wall clock.
 """
 
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -286,6 +287,166 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
 
         now = await asyncio.to_thread(service.estate_now)
         return await asyncio.to_thread(forecast_score, db_url, now, min(max(days, 7), 365))
+
+    # --- Phase 5: the AI brains and the Inbox ----------------------------------------------
+
+    def _brain_send(p):
+        return live.add_control(
+            "order", p.params, p.start, None, f"{p.brain} brain · {p.rule}: {p.title}"[:200]
+        )
+
+    @app.get("/api/brains")
+    async def brains_status():
+        """Each brain, its level (off / advise / act), its rules, and the last plan."""
+        from coffwe.brains import all_brains
+        from coffwe.brains.situation import Situation
+
+        def read():
+            with psycopg.connect(db_url) as c:
+                now = c.execute("SELECT estate_now()").fetchone()[0]
+                sit = Situation(c, now)
+                last = c.execute(
+                    "SELECT at, kind, summary FROM brain_runs ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                pending = c.execute(
+                    "SELECT brain, count(*) FROM brain_proposals WHERE status = 'pending'"
+                    " GROUP BY 1"
+                ).fetchall()
+                return {
+                    "brains": [
+                        {
+                            "name": b.name,
+                            "title": b.title,
+                            "about": b.about,
+                            "level": sit.level(b.name),
+                            "rules": [{"name": r.name, "about": r.about} for r in b.rules],
+                        }
+                        for b in all_brains()
+                    ],
+                    "last_run": None
+                    if not last
+                    else {"at": last[0].isoformat(), "kind": last[1], "summary": last[2]},
+                    "pending": dict(pending),
+                }
+
+        return await asyncio.to_thread(read)
+
+    @app.post("/api/brains/levels")
+    async def brains_levels(body: dict):
+        """Set brains' authority: {"water": "act", "harvest": "advise", ...}."""
+        need_live()
+        params = {f"brain_{k}": v for k, v in body.items()}
+        try:
+            return await asyncio.to_thread(
+                live.add_control, "policy", params, None, None, "AI brains: authority"
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/brains/run")
+    async def brains_run():
+        """Plan now (as the evening plan does): every brain that is on proposes for tomorrow."""
+        need_live()
+        from coffwe.brains import all_brains
+        from coffwe.brains.orchestrator import run
+
+        def go():
+            with psycopg.connect(db_url) as c:
+                now = c.execute("SELECT estate_now()").fetchone()[0]
+                return run(c, now, all_brains(), _brain_send, kind="manual")
+
+        return await asyncio.to_thread(go)
+
+    @app.get("/api/brains/proposals")
+    async def brain_proposals(status: str = "pending", limit: int = 100):
+        """The Inbox (status=pending) or history (status=all / sent / rejected ...)."""
+
+        def read():
+            with psycopg.connect(db_url) as c:
+                q = (
+                    "SELECT id, made_at, brain, rule, title, evidence, urgency, params, start_at,"
+                    " route, why_inbox, status, decided_at, decided_by, control_id, detail"
+                    " FROM brain_proposals"
+                )
+                args: list = []
+                if status != "all":
+                    q += " WHERE status = %s"
+                    args.append(status)
+                q += " ORDER BY id DESC LIMIT %s"
+                args.append(min(limit, 500))
+                cols = (
+                    "id",
+                    "made_at",
+                    "brain",
+                    "rule",
+                    "title",
+                    "evidence",
+                    "urgency",
+                    "params",
+                    "start_at",
+                    "route",
+                    "why_inbox",
+                    "status",
+                    "decided_at",
+                    "decided_by",
+                    "control_id",
+                    "detail",
+                )
+                out = []
+                for r in c.execute(q, args).fetchall():
+                    d = dict(zip(cols, r, strict=True))
+                    for k in ("made_at", "start_at", "decided_at"):
+                        d[k] = d[k].isoformat() if d[k] else None
+                    out.append(d)
+                return {"proposals": out}
+
+        return await asyncio.to_thread(read)
+
+    @app.post("/api/brains/proposals/{pid}/{verb}")
+    async def brain_decide(pid: int, verb: str, body: dict | None = None):
+        """approve (optionally with edited params) -> the order goes to the estate; reject."""
+        need_live()
+        if verb not in ("approve", "reject"):
+            raise HTTPException(400, "approve or reject")
+
+        def go():
+            with psycopg.connect(db_url) as c:
+                row = c.execute(
+                    "SELECT params, start_at, title, brain, rule, status FROM brain_proposals"
+                    " WHERE id = %s",
+                    (pid,),
+                ).fetchone()
+                if row is None or row[5] != "pending":
+                    raise HTTPException(404, "no such proposal waiting (decided already?)")
+                now = c.execute("SELECT estate_now()").fetchone()[0]
+                if verb == "reject":
+                    c.execute(
+                        "UPDATE brain_proposals SET status = 'rejected', decided_at = %s,"
+                        " decided_by = 'you', detail = detail || %s WHERE id = %s",
+                        (now, json.dumps({"reason": (body or {}).get("reason", "")}), pid),
+                    )
+                    return {"id": pid, "status": "rejected"}
+                params = row[0] | {
+                    k: v for k, v in ((body or {}).get("params") or {}).items() if k != "action"
+                }
+                ctl = live.add_control(
+                    "order",
+                    params,
+                    row[1],
+                    None,
+                    f"{row[3]} brain · {row[4]}: {row[2]} (you approved)"[:200],
+                )
+                c.execute(
+                    "UPDATE brain_proposals SET status = 'sent', decided_at = %s,"
+                    " decided_by = 'you', control_id = %s, params = %s WHERE id = %s",
+                    (now, ctl["id"], json.dumps(params), pid),
+                )
+                return {"id": pid, "status": "sent", "control": ctl}
+
+        try:
+            return await asyncio.to_thread(go)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     # --- the estate assistant (a local language model over all the estate's data) ----------
 

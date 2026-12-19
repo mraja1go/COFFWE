@@ -1,0 +1,276 @@
+# ruff: noqa: E501
+"""Phase 5: the brain framework (handover, orchestrator, Inbox routing) and the Water and
+Harvest brains' rules, on hand-built situations."""
+
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import psycopg
+import pytest
+
+from coffwe.brains.core import Brain, Proposal, rule
+from coffwe.brains.harvest import HarvestBrain
+from coffwe.brains.water import WaterBrain, stress_from_available
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+# --- the handover: the baseline stands aside -------------------------------------------------
+
+
+def test_a_brain_that_is_on_takes_its_area_from_the_baseline():
+    from coffwe.sim.management import BaselineManagement
+
+    m = BaselineManagement()
+    m.pol = {"brain_water": "off", "brain_harvest": "off"}
+    assert not m.handed_over("water")
+    for level in ("advise", "act"):
+        m.pol = {"brain_water": level, "brain_harvest": level}
+        assert m.handed_over("water") and m.handed_over("harvest")
+        assert not m.irrigation_for(date(2027, 3, 20), None).any()  # (no baseline irrigation)
+
+
+def test_brain_levels_are_checked_policies():
+    from coffwe.sim.policy import DEFAULTS, validate
+
+    assert DEFAULTS["brain_water"] == "off"  # (nothing changes until you switch one on)
+    assert validate({"brain_harvest": "ACT"}) == {"brain_harvest": "act"}
+    with pytest.raises(ValueError):
+        validate({"brain_pest": "sometimes"})
+
+
+# --- a hand-built situation ------------------------------------------------------------------
+
+
+class FakeSit:
+    def __init__(
+        self,
+        today,
+        policy=None,
+        estimates=None,
+        forecasts=None,
+        rows=None,
+        pickers=45,
+        open_orders=(),
+        reservoir=12000.0,
+    ):
+        from coffwe.sim.policy import DEFAULTS
+
+        self.today, self.tomorrow = today, today + timedelta(days=1)
+        self.now = datetime.combine(today, time(19), tzinfo=IST)
+        self.policy = DEFAULTS | (policy or {})
+        self._est, self._fc, self._rows = estimates or {}, forecasts or {}, rows or {}
+        self._pickers, self.open_orders, self.reservoir_m3 = pickers, list(open_orders), reservoir
+
+    def at(self, day, hour=0):
+        return datetime.combine(day, time(hour), tzinfo=IST)
+
+    def level(self, brain):
+        return self.policy.get(f"brain_{brain}", "off")
+
+    def estimate(self, entity, attr):
+        return self._est.get((entity, attr))
+
+    def forecast(self, model, entity=None):
+        return [r for r in self._fc.get(model, []) if entity is None or r["entity"] == entity]
+
+    def rows(self, sql, args=()):
+        for key, out in self._rows.items():
+            if key in sql:
+                return out
+        return []
+
+    def pickers_available(self, day):
+        return self._pickers
+
+    workers_by_status = {}
+
+
+def dry_rain(today, mm=0.0):
+    return {
+        "weather_rain_mm": [
+            {"entity": "estate", "day": today + timedelta(days=k), "value": mm, "detail": {}}
+            for k in range(1, 8)
+        ]
+    }
+
+
+# --- the Water brain -------------------------------------------------------------------------
+
+
+def test_stress_follows_fao56_from_available_water():
+    assert stress_from_available(1.0) == 0 and stress_from_available(0.55) == pytest.approx(0)
+    assert stress_from_available(0.22) == pytest.approx(0.6, abs=0.01)  # (the default threshold)
+    assert stress_from_available(0.0) == 1
+
+
+def test_blossom_irrigation_where_the_diary_shows_no_blossom_by_the_policy_date():
+    today = date(2027, 3, 12)  # past the Arabica date (10 Mar) and Robusta (20 Feb)
+    sit = FakeSit(today, forecasts=dry_rain(today), rows={"blossom_records": [], "control_log": []})
+    ps = WaterBrain().blossom(sit)
+    mm = sit.policy["blossom_mm"]
+    assert ps and all(p.params["action"] == "irrigate" and p.params["mm"] == round(mm) for p in ps)
+    assert len({p.params["block"] for p in ps}) == len(ps)  # (once per block)
+    wet = FakeSit(today, forecasts=dry_rain(today, 15.0), rows={"blossom_records": []})
+    assert not WaterBrain().blossom(wet)  # (a blossom shower is forecast: leave it to the rain)
+
+
+def test_no_dry_spell_watering_before_the_blossom_and_your_rule_decides_after():
+    jan = date(2027, 1, 25)
+    est = {(f"block:B{i}", "available_water"): (0.05, 0.02) for i in range(1, 11)}
+    sit = FakeSit(jan, estimates=est, forecasts=dry_rain(jan), rows={"blossom_records": []})
+    assert not WaterBrain().dry_spell(sit)  # (dry before the blossom is wanted)
+    may = date(2027, 5, 5)
+    sit = FakeSit(may, estimates=est, forecasts=dry_rain(may))
+    ps = WaterBrain().propose(sit)
+    dry = [p for p in ps if p.key.endswith(":dry")]
+    assert dry and all(p.urgency == "urgent" for p in dry)
+    assert all("standing rule" in p.outside_limits for p in dry)  # (dry irrigation is off)
+    sit.policy["dry_irrigation"] = True
+    assert all(
+        p.outside_limits is None for p in WaterBrain().propose(sit) if p.key.endswith(":dry")
+    )
+
+
+# --- the Harvest brain -----------------------------------------------------------------------
+
+
+def test_harvest_crews_follow_the_twins_ripe_crop_and_the_estates_picking_rates():
+    today = date(2027, 12, 14)  # a Tuesday: tomorrow is a picking day
+    est = {
+        ("crop:B4-AR", "ripe_kg"): (400.0, 50.0),
+        ("crop:B4-AR", "overripe_kg"): (300.0, 40.0),
+        ("crop:B2-RB", "ripe_kg"): (5.0, 2.0),
+        ("crop:B2-RB", "overripe_kg"): (0.0, 0.0),
+    }
+    sit = FakeSit(
+        today,
+        estimates=est,
+        forecasts=dry_rain(today),
+        rows={
+            "harvest_picks": [("AR", 20.0)],
+            "FROM plants": [("B4", "AR", 2000), ("B2", "RB", 3000)],
+        },
+    )
+    ps = HarvestBrain().propose(sit)
+    assert [p.params["block"] for p in ps] == ["B4"]  # (B2 is under the threshold per bush)
+    p = ps[0]
+    assert p.params == {"action": "pick", "block": "B4", "pickers": 50}  # (400 + 2 x 300) / 20
+    assert p.urgency == "urgent"  # (43% over-ripe)
+    rainy = FakeSit(
+        today,
+        estimates=est,
+        forecasts=dry_rain(today, 40.0),
+        rows={"FROM plants": [("B4", "AR", 2000)]},
+    )
+    assert not HarvestBrain().propose(rainy)  # (no picking in heavy rain)
+
+
+# --- the orchestrator ------------------------------------------------------------------------
+
+
+def _p(title, action, block, urgency="act", **kw):
+    t = datetime(2027, 12, 15, 6, tzinfo=IST)
+    params = {"action": action, "block": block} | kw.pop("params", {})
+    return Proposal("test", "r", title, "because", urgency, params, t, f"{action}:{block}", **kw)
+
+
+def test_settle_drops_repeats_shares_pickers_and_settles_clashes():
+    from coffwe.brains import orchestrator as O
+
+    today = date(2027, 12, 14)
+    t = datetime(2027, 12, 15, 6, tzinfo=IST)
+    sit = FakeSit(
+        today,
+        pickers=10,
+        open_orders=[
+            {"params": {"action": "irrigate", "block": "B1"}, "start": t, "status": "active"}
+        ],
+    )
+    ps = [
+        _p("water B1", "irrigate", "B1"),  # already ordered
+        _p("8 pickers to B4", "pick", "B4", "urgent", params={"pickers": 8}, uses={"pickers": 8}),
+        _p("6 pickers to B5", "pick", "B5", params={"pickers": 6}, uses={"pickers": 6}),
+        _p("spray B7", "spray", "B7", "act"),
+        _p("water B7", "irrigate", "B7", "urgent"),
+    ]
+    kept = O.settle(sit, ps)
+    assert "water B1" not in [p.title for p in kept]
+    b5 = next(p for p in kept if p.params["block"] == "B5")
+    assert b5.params["pickers"] == 2 and b5.conflict is None and b5.detail["pickers_wanted"] == 6
+    assert next(p for p in kept if p.title == "spray B7").conflict  # (the urgent watering wins)
+
+
+class ToyBrain(Brain):
+    name = "water"
+
+    @rule
+    def always(self, sit):
+        return [
+            _p("Irrigate B3", "irrigate", "B3", params={"mm": 20}, uses={"water_m3": 400}),
+            _p("Irrigate B6 a lot", "irrigate", "B6", params={"mm": 90}),
+        ]
+
+    def limits(self, sit, p):
+        return "more than 40 mm" if p.params["mm"] > 40 else None
+
+
+@pytest.fixture
+def conn(db_run):
+    from coffwe.feed.ingest import psycopg_url
+    from tests.conftest import _test_db_url
+
+    with psycopg.connect(psycopg_url(_test_db_url())) as c:
+        c.execute("DELETE FROM brain_proposals")
+        c.execute("DELETE FROM brain_runs")
+        c.commit()
+        yield c
+
+
+def test_acting_sends_whats_inside_the_limits_and_asks_about_the_rest(conn, monkeypatch):
+    from coffwe.brains import orchestrator as O
+
+    sent = []
+    monkeypatch.setattr(
+        O, "Situation", lambda c, now: FakeSit(date(2027, 12, 14), policy={"brain_water": "act"})
+    )
+    s = O.run(
+        conn,
+        datetime(2027, 12, 14, 19, tzinfo=IST),
+        [ToyBrain()],
+        lambda p: sent.append(p) or {"id": 7},
+    )
+    assert [p.title for p in sent] == ["Irrigate B3"] and s["sent"] == 1 and s["inbox"] == 1
+    rows = dict(conn.execute("SELECT title, status FROM brain_proposals").fetchall())
+    assert rows == {"Irrigate B3": "sent", "Irrigate B6 a lot": "pending"}
+    why = conn.execute("SELECT why_inbox FROM brain_proposals WHERE status = 'pending'").fetchone()[
+        0
+    ]
+    assert "40 mm" in why
+    # the next plan refreshes the waiting proposal instead of adding another
+    s = O.run(conn, datetime(2027, 12, 14, 20, tzinfo=IST), [ToyBrain()], lambda p: {"id": 8})
+    assert (
+        conn.execute("SELECT count(*) FROM brain_proposals WHERE status = 'pending'").fetchone()[0]
+        == 1
+    )
+    assert s["refreshed"] == 1
+
+
+def test_advising_sends_nothing_and_a_rejection_is_respected(conn, monkeypatch):
+    from coffwe.brains import orchestrator as O
+
+    sit = FakeSit(date(2027, 12, 14), policy={"brain_water": "advise"})
+    sit.rows = lambda sql, args=(): (
+        conn.execute(sql, args).fetchall() if "brain_proposals" in sql else []
+    )
+    monkeypatch.setattr(O, "Situation", lambda c, now: sit)
+    s = O.run(conn, sit.now, [ToyBrain()], lambda p: pytest.fail("advise must not send"))
+    assert s["inbox"] == 2
+    conn.execute(
+        "UPDATE brain_proposals SET status = 'rejected', decided_at = %s WHERE title = 'Irrigate B3'",
+        (sit.now,),
+    )
+    s = O.run(conn, sit.now, [ToyBrain()], lambda p: pytest.fail("advise must not send"))
+    assert s["proposed"] == 1  # (you said no to B3: it isn't proposed again for 3 days)
+    assert np.isclose(s["refreshed"], 1)

@@ -191,10 +191,26 @@ POLICIES: dict[str, tuple[str, str, object, str]] = {
         list(PREVENTIVE_SERVICE_DAY),
         "Month, day",
     ),
+    # --- AI brains (Phase 5): who decides each area. "off" = the estate's own (baseline)
+    # manager; "advise" or "act" = the brain owns it (the baseline stops), proposing to the
+    # Inbox or acting within its limits.
+    "brain_water": ("AI brains", "Water brain", "off", "Irrigation: off / advise / act"),
+    "brain_harvest": ("AI brains", "Harvest brain", "off", "Picking crews: off / advise / act"),
+    "brain_pest": ("AI brains", "Pest brain", "off", "Sprays and gleaning: off / advise / act"),
+    "brain_herd": (
+        "AI brains",
+        "Herd, hives & machines brain",
+        "off",
+        "Hive feeding and harvests, machine service: off / advise / act",
+    ),
 }
 
 DEFAULTS = {k: v[2] for k, v in POLICIES.items()}
-CHOICES = {"scouting_mode": ("people", "machines", "both")}
+BRAIN_LEVELS = ("off", "advise", "act")
+CHOICES = {
+    "scouting_mode": ("people", "machines", "both"),
+    **{k: BRAIN_LEVELS for k in ("brain_water", "brain_harvest", "brain_pest", "brain_herd")},
+}
 
 
 def validate(params: dict) -> dict:

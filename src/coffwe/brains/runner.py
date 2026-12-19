@@ -1,0 +1,95 @@
+"""The brains as their own service: `python -m coffwe.brains run`.
+
+A separate process, like the twin: it reads only the database and acts only through the live
+estate's API (the same front door, and the same checks, as your own orders). Each estate
+evening at NIGHTLY_HOUR it plans tomorrow: the orchestrator runs every brain that is on, and
+what may go ahead is sent; the rest waits in the Inbox.
+"""
+
+import json
+import os
+import time
+import urllib.request
+from datetime import timedelta
+
+import psycopg
+
+from coffwe.brains import all_brains
+from coffwe.brains.core import Proposal
+from coffwe.brains.orchestrator import run
+from coffwe.brains.situation import IST
+
+NIGHTLY_HOUR = 19  # the evening plan for tomorrow (the simulator runs ~2 h ahead: orders for
+# tomorrow must be in before it gets there)
+POLL_S = 1.0
+
+
+def api_send(api_url: str):
+    """Send a proposal to the live estate as an order; returns the control it became."""
+
+    def send(p: Proposal) -> dict:
+        body = {
+            "kind": "order",
+            "params": p.params,
+            "start": p.start.isoformat(),
+            "note": f"{p.brain} brain · {p.rule}: {p.title}"[:200],
+        }
+        req = urllib.request.Request(
+            f"{api_url}/api/estate/controls",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise ValueError(json.loads(e.read() or b"{}").get("detail", str(e))) from e
+
+    return send
+
+
+class BrainsRunner:
+    def __init__(self, db_url: str, api_url: str) -> None:
+        self.db_url, self.send = db_url, api_send(api_url)
+        self.brains = all_brains()
+
+    def last_nightly(self, c: psycopg.Connection):
+        r = c.execute("SELECT max(at) FROM brain_runs WHERE kind = 'nightly'").fetchone()[0]
+        return None if r is None else r.astimezone(IST).date()
+
+    def tick(self) -> dict | None:
+        with psycopg.connect(self.db_url) as c:
+            now = c.execute("SELECT estate_now()").fetchone()[0].astimezone(IST)
+            due_day = now.date() if now.hour >= NIGHTLY_HOUR else now.date() - timedelta(days=1)
+            last = self.last_nightly(c)
+            if last is not None and last >= due_day:
+                return None
+            return run(c, now, self.brains, self.send, kind="nightly")
+
+    def run_forever(self) -> None:
+        print(
+            f"brains: {', '.join(b.name for b in self.brains)}; nightly plan at {NIGHTLY_HOUR}:00",
+            flush=True,
+        )
+        while True:
+            try:
+                s = self.tick()
+                if s:
+                    print(f"brains: nightly plan: {s}", flush=True)
+            except Exception as e:  # (a bad night mustn't stop the service)
+                print(f"brains: error: {type(e).__name__}: {e}", flush=True)
+                time.sleep(10)
+            time.sleep(POLL_S)
+
+
+def main() -> None:
+    from dotenv import load_dotenv
+
+    from coffwe.feed.ingest import psycopg_url
+
+    load_dotenv()
+    BrainsRunner(
+        psycopg_url(os.environ["DATABASE_URL"]),
+        os.environ.get("COFFWE_API_URL", "http://127.0.0.1:8000"),
+    ).run_forever()

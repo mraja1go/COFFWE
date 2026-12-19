@@ -95,6 +95,23 @@ def start_twin(procs: list[subprocess.Popen]) -> None:
     CHILDREN.write_text(json.dumps([p.pid for p in procs]))
 
 
+def start_brains(procs: list[subprocess.Popen], port: int) -> None:
+    """Phase 5: the AI brains -- their own process; they read Postgres and act through this
+    estate's API (the same checks as your orders). Each brain is off until you switch it on."""
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log = (LOGS / "brains.log").open("a")
+    procs.append(
+        subprocess.Popen(
+            [sys.executable, "-m", "coffwe.brains", "run"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=os.environ | {"COFFWE_API_URL": f"http://127.0.0.1:{port}"},
+        )
+    )
+    CHILDREN.write_text(json.dumps([p.pid for p in procs]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m coffwe.live")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -104,6 +121,7 @@ def main() -> None:
     r.add_argument("--catch-up", action="store_true", help="jump the clock to the real date")
     r.add_argument("--no-sensors", action="store_true", help="run without the MQTT sensor feed")
     r.add_argument("--no-twin", action="store_true", help="don't start the twin's estimators")
+    r.add_argument("--no-brains", action="store_true", help="don't start the AI brains (Phase 5)")
     r.add_argument("--host", default="127.0.0.1")
     r.add_argument("--port", type=int, default=8000)
     r.add_argument("--seed", type=int, default=42, help="for a fresh estate (M9 validation)")
@@ -129,6 +147,8 @@ def main() -> None:
     print(f"Estate {info['start']}: estate time {info['sim_time']}, speed {info['speed']:g}x")
     if not args.no_twin:
         start_twin(procs)  # after the estate is up (a fresh estate has just reset the tables)
+    if not args.no_brains:
+        start_brains(procs, args.port)
     app = create_app(live.pg_url, live=live)
     print(f"Open http://{args.host}:{args.port}  (Ctrl+C to stop)")
     try:

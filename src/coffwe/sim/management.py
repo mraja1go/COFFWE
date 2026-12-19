@@ -81,9 +81,16 @@ class BaselineManagement:
         pol = getattr(self, "pol", None)
         return default if pol is None else pol.get(key, default)
 
+    def handed_over(self, area: str) -> bool:
+        """Phase 5: is this area's brain on (advise or act)? Then the brain owns the job and
+        the baseline stands aside -- only orders (the brain's, or yours) get it done."""
+        return self._p(f"brain_{area}", "off") != "off"
+
     def irrigation_for(self, day: date, coffee: CoffeeModel) -> np.ndarray:
         """mm of irrigation per block (BLOCKS order) to apply today."""
         plan = np.zeros(len(BLOCKS))
+        if self.handed_over("water"):
+            return plan  # the Water brain decides; its orders arrive as irrigation orders
         for i, b in enumerate(BLOCKS):
             reason = None
             rb_by = self._p("robusta_blossom_by", self.robusta_deadline)
@@ -166,6 +173,8 @@ class BaselineManagement:
             )
             for code, k in share.items():
                 out[code], pickers = out.get(code, []) + pickers[:k], pickers[k:]
+        if self.handed_over("harvest"):
+            return out  # the Harvest brain decides: only the crews ordered go out
         threshold = self._p("ripe_threshold_kg_per_plant", MIN_PICKABLE_KG_PER_PLANT)
         priority = self._p("block_priority", {})
         need: dict[str, int] = {}
