@@ -53,14 +53,24 @@ class WaterBrain(Brain):
         rows = [r for r in sit.forecast("weather_rain_mm", "estate") if r["day"] > sit.today]
         return sum(r["value"] for r in rows[:days])
 
+    @staticmethod
+    def _season_start(sit) -> date | None:
+        """Where this blossom season began: 1 January of the year the coming blossom falls in.
+        From July to December the next blossom season hasn't begun (the last one fed the crop
+        now on the bushes)."""
+        return date(sit.tomorrow.year, 1, 1) if sit.tomorrow.month <= 6 else None
+
     def _blossoms(self, sit) -> dict[tuple[str, str], date]:
         """(block, variety) -> the day this season's blossom opened (the diary: >= half open)."""
         out = {}
+        start = self._season_start(sit)
+        if start is None:
+            return out
         for code, variety, day in sit.rows(
             "SELECT b.code, r.variety, min(r.opened_on) FROM blossom_records r JOIN blocks b"
             " ON b.id = r.block_id WHERE r.opened_on >= %s AND r.opened_on <= %s"
             " AND r.opened_pct >= 50 GROUP BY 1, 2",
-            (date(sit.today.year, 1, 1), sit.today),
+            (start, sit.today),
         ):
             out[(code.strip(), variety.strip())] = day
         return out
@@ -86,7 +96,7 @@ class WaterBrain(Brain):
             evidence=evidence,
             urgency=urgency,
             params={"action": "irrigate", "block": b.code, "mm": round(mm)},
-            start=sit.at(sit.tomorrow, 6),
+            start=sit.at(sit.tomorrow),
             key=f"irrigate:{b.code}:{kind}",
             uses={"water_m3": round(water_m3(b, mm))},
             detail=detail,
@@ -101,7 +111,7 @@ class WaterBrain(Brain):
             return []
         pol, rain = sit.policy, self._rain_ahead(sit, 2)
         opened = self._blossoms(sit)
-        done = self._irrigations(sit, date(sit.today.year, 1, 1))
+        done = self._irrigations(sit, self._season_start(sit) or sit.today)
         out = []
         for b in BLOCKS:
             for variety, key in (("RB", "robusta_blossom_by"), ("AR", "arabica_blossom_by")):
@@ -141,7 +151,7 @@ class WaterBrain(Brain):
         after = int(pol.get("backing_after_days", 18))
         mm = float(pol.get("backing_mm", 25))
         opened = self._blossoms(sit)
-        done = self._irrigations(sit, date(sit.today.year, 1, 1))
+        done = self._irrigations(sit, self._season_start(sit) or sit.today)
         rain_ahead = self._rain_ahead(sit, 3)
         out = []
         for b in BLOCKS:

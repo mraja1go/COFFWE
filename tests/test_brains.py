@@ -197,8 +197,11 @@ def test_settle_drops_repeats_shares_pickers_and_settles_clashes():
     ]
     kept = O.settle(sit, ps)
     assert "water B1" not in [p.title for p in kept]
+    b4 = next(p for p in kept if p.params["block"] == "B4")
     b5 = next(p for p in kept if p.params["block"] == "B5")
-    assert b5.params["pickers"] == 2 and b5.conflict is None and b5.detail["pickers_wanted"] == 6
+    # 10 pickers for 8 + 6 wanted: shared out by need (6 and 4), not all to the most urgent
+    assert (b4.params["pickers"], b5.params["pickers"]) == (6, 4) and b5.conflict is None
+    assert b5.detail["pickers_wanted"] == 6
     assert next(p for p in kept if p.title == "spray B7").conflict  # (the urgent watering wins)
 
 
@@ -295,8 +298,13 @@ def test_the_pest_and_herd_handovers_stop_the_baselines_own_jobs():
     bees = BeeModel(stream(1, "bees"), date(2026, 11, 25))
     for c in bees.living():
         c.stores_kg = 5.0
-    bees.pol = {"brain_herd": "act", "hive_round_day": 5, "sugar_feeding": True,
-                "sugar_feed_below_kg": 9.0, "sugar_feed_kg": 0.5}  # fmt: skip
+    bees.pol = {
+        "brain_herd": "act",
+        "hive_round_day": 5,
+        "sugar_feeding": True,
+        "sugar_feed_below_kg": 9.0,
+        "sugar_feed_kg": 0.5,
+    }
     bees._keeper(date(2026, 11, 28), None, 0.0)  # (a Saturday)
     assert bees.harvests == [] and not getattr(bees, "feedings", [])
 
@@ -359,11 +367,18 @@ def test_herd_feeds_short_hives_services_risky_machines_and_minds_the_pulper():
     est = {("hive:HV-01", "stores_kg"): (0.25, 0.1), ("hive:HV-02", "stores_kg"): (2.0, 0.2)}
     fc = dry_rain(today) | {
         "hive_stores": [{"entity": "hive:HV-01", "day": today, "value": 0.1, "detail": {}}],
-        "machine_failure": [{"entity": "asset:PULPER-01", "day": today, "value": 0.6, "detail": {}},
-                            {"entity": "asset:TILLER-01", "day": today, "value": 0.3, "detail": {}}],
-    }  # fmt: skip
-    sit = FakeSit(today, policy={"sugar_feeding": False}, estimates=est, forecasts=fc,
-                  rows={"bee_colonies": [("HV-01",), ("HV-02",)]})  # fmt: skip
+        "machine_failure": [
+            {"entity": "asset:PULPER-01", "day": today, "value": 0.6, "detail": {}},
+            {"entity": "asset:TILLER-01", "day": today, "value": 0.3, "detail": {}},
+        ],
+    }
+    sit = FakeSit(
+        today,
+        policy={"sugar_feeding": False},
+        estimates=est,
+        forecasts=fc,
+        rows={"bee_colonies": [("HV-01",), ("HV-02",)]},
+    )
     ps = {p.title: p for p in HerdBrain().propose(sit)}
     feed = next(p for t, p in ps.items() if t.startswith("Feed HV-01"))
     assert feed.urgency == "urgent" and "no sugar feeding" in feed.outside_limits
@@ -384,3 +399,35 @@ def test_the_glean_order_is_a_checked_order():
     validate_order({"action": "glean", "block": "B4"})
     with pytest.raises(ValueError):
         validate_order({"action": "glean"})
+
+
+def test_in_december_last_seasons_blossom_does_not_count():
+    """M4 found the Water brain treating last March's blossom (the crop now hanging) as this
+    season's in December, and proposing dry-spell watering before the new blossom."""
+    dec = date(2026, 12, 20)
+    est = {(f"block:B{i}", "available_water"): (0.05, 0.02) for i in range(1, 11)}
+    march = [(f"B{i}", "AR", date(2026, 3, 15)) for i in range(1, 11)]
+    sit = FakeSit(dec, estimates=est, forecasts=dry_rain(dec), rows={"blossom_records": march})
+    assert WaterBrain()._blossoms(sit) == {}
+    assert not WaterBrain().dry_spell(sit)
+
+
+def test_whole_day_orders_start_at_midnight():
+    """M4: crews and irrigation timed 'tomorrow 06:00' were moved to the day after by the
+    estate's rule for whole-day orders -- every crew ran a day late."""
+    from coffwe.brains import orchestrator as O
+
+    today = date(2027, 12, 14)
+    est = {("crop:B4-AR", "ripe_kg"): (400.0, 50.0), ("crop:B4-AR", "overripe_kg"): (10.0, 5.0)}
+    sit = FakeSit(
+        today,
+        estimates=est,
+        forecasts=dry_rain(today),
+        rows={"harvest_picks": [("AR", 20.0)], "FROM plants": [("B4", "AR", 2000)]},
+    )
+    for p in HarvestBrain().propose(sit):
+        assert (p.start.hour, p.start.minute) == (0, 0) and p.start.date() == sit.tomorrow
+    late = _p("water B2", "irrigate", "B2")
+    late.start = late.start.replace(hour=6)
+    O.settle(FakeSit(today), [late])
+    assert late.start.hour == 0

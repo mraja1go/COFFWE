@@ -73,6 +73,8 @@ that know only what a real estate could know.
   losses, water, sprays, labour, stress, money; a report and a chart page.
 - The brains on the live estate (your authority settings); the guides.
 
+**(M1-M4 done 2026-12-20: the brains match the truth-peeking manager on the harvest, beat it on water, trail it on the berry borer; see docs/phase5-findings.md.)**
+
 ## Done when
 
 The four brains run on the live estate under your authority settings, every decision is in

@@ -52,7 +52,11 @@ class PestBrain(Brain):
             " GROUP BY 1, 2",
             (sit.today - timedelta(days=SCOUT_DAYS), sit.today),
         ):
-            out[(b, v)] = {"rust": rust, "bored": bored, "n": n}
+            out[(b, v)] = {
+                "rust": None if rust is None else float(rust),
+                "bored": None if bored is None else float(bored),
+                "n": int(n),
+            }
         return out
 
     def _sprays(self, sit) -> dict[tuple[str, str], list[date]]:

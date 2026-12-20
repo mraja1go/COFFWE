@@ -13,11 +13,15 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--days", type=int, default=90)
     r.add_argument("--speed", type=float, default=1800.0)
+    r.add_argument(
+        "--arm", choices=["baseline", "brains"], help="Phase 5: one arm of the paired run"
+    )
     sub.add_parser("report")
     a = ap.parse_args()
     if a.cmd == "run":
-        from coffwe.validate.run import run
+        from coffwe.validate.run import configure, run
 
+        configure(a.arm)
         print(run(a.days, a.speed))
     else:
         from coffwe.validate.report import write

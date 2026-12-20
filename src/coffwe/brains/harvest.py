@@ -113,7 +113,7 @@ class HarvestBrain(Brain):
                     + (" (falling soon)." if share_over >= OVERRIPE_URGENT else ".")
                     + f" Tomorrow's rain forecast {rain:.1f} mm (cutoff {cutoff:g} mm).",
                     params={"action": "pick", "block": b.code, "pickers": need},
-                    start=sit.at(sit.tomorrow, 6),
+                    start=sit.at(sit.tomorrow),
                     key=f"pick:{b.code}",
                     uses={"pickers": need},
                     detail={

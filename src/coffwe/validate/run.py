@@ -50,7 +50,33 @@ CAPTURES = (
 )
 
 
-def db_url(name: str = DB_NAME) -> str:
+# Phase 5 M4: the paired evaluation -- the same seed run twice, side by side, each apart from
+# the other and from the live estate. "brains": every brain acts; "baseline": the estate's own
+# manager (the brains off).
+ARMS = {
+    "baseline": {"db": "coffwe_p5_baseline", "web": 8101, "mqtt": 1885, "dir": "p5-baseline"},
+    "brains": {"db": "coffwe_p5_brains", "web": 8102, "mqtt": 1886, "dir": "p5-brains"},
+}
+BRAINS_ON = {"brain_water": "act", "brain_harvest": "act", "brain_pest": "act", "brain_herd": "act"}
+WARMUP_DAYS = 5  # the brains take over once the twin has warmed up (a cold twin has no estimates)
+MAX_BEHIND_H = 12.0  # further behind its clock than this (the Mac slept, or the machine can't keep
+# up) and the run is no longer what it claims: it stops and says so, rather than carry on
+# (P5 M4: after a sleep the clock was months ahead, and a race to catch up skipped the
+# brains' evening plans for those days)
+ARM: str | None = None
+
+
+def configure(arm: str | None) -> None:
+    """Point this process at one arm of the paired evaluation (None = the M9 run)."""
+    global RUN, DB_NAME, WEB_PORT, MQTT_PORT, ARM
+    if arm is None:
+        return
+    a = ARMS[arm]
+    ARM, RUN, DB_NAME, WEB_PORT, MQTT_PORT = arm, VAL / a["dir"], a["db"], a["web"], a["mqtt"]
+
+
+def db_url(name: str | None = None) -> str:
+    name = name or DB_NAME
     from dotenv import load_dotenv
     from sqlalchemy.engine import make_url
 
@@ -167,6 +193,7 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
         start_new_session=True,
     )
     manifest = {
+        "arm": ARM,
         "seed": SEED,
         "speed": speed,
         "days": days,
@@ -191,7 +218,7 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
             {
                 "kind": "policy",
                 "params": {"scouting_mode": "both"},
-                "note": "M9 validation: machine scouting on",
+                "note": "validation: machine scouting on",
             },
         )
         start = datetime.fromisoformat(api("estate")["sim_time"])
@@ -212,6 +239,19 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
                     "error": e.get("error"),
                 }
             )
+            if (e.get("behind_hours") or 0) > MAX_BEHIND_H:
+                manifest["aborted"] = (
+                    f"{e['behind_hours']:.0f} estate hours behind the clock at estate day {day:.1f}"
+                    " (did the computer sleep?): stopped"
+                )
+                break
+            if ARM == "brains" and not manifest.get("brains_on") and day >= WARMUP_DAYS:
+                api(
+                    "estate/controls",
+                    "POST",
+                    {"kind": "policy", "params": BRAINS_ON, "note": "validation: every brain acts"},
+                )
+                manifest["brains_on"] = now.isoformat()
             if manifest["snapshot"] is None and day >= SNAPSHOT_DAY:
                 snap = RUN / "snapshot"
                 snap.mkdir(exist_ok=True)

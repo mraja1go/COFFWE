@@ -56,6 +56,37 @@ def _same_job(order: dict, p: Proposal) -> bool:
     return order["start"].astimezone(p.start.tzinfo).date() == _day(p)
 
 
+def _share_pickers(ps: list[Proposal], have: float | None) -> None:
+    """More pickers wanted than there are: share them out by need across every block that
+    wants some (largest remainder), as an estate manager does -- not all to the most urgent.
+    (Over-ripe cherry already counts double in each block's need.)"""
+    from coffwe.estate_data import apportion
+
+    if have is None:
+        return
+    by_day: dict = {}
+    for p in ps:
+        if p.uses.get("pickers"):
+            by_day.setdefault(_day(p), []).append(p)
+    for group in by_day.values():
+        wanted = {id(p): int(p.uses["pickers"]) for p in group}
+        if sum(wanted.values()) <= have:
+            continue
+        share = apportion(int(have), wanted)
+        for p in group:
+            n, need = share.get(id(p), 0), wanted[id(p)]
+            p.detail["pickers_wanted"] = need
+            if n <= 0:
+                p.conflict = (
+                    f"not enough pickers: {need} wanted; the {int(have)} went to blocks by need"
+                )
+                continue
+            p.params = p.params | {"pickers": n}
+            p.uses = p.uses | {"pickers": n}
+            p.title = p.title.replace(f"{need} pickers", f"{n} pickers")
+            p.evidence += f" (Wanted {need}; the {int(have)} pickers were shared out by need.)"
+
+
 def _clashes(ps: list[Proposal]) -> None:
     by = {}
     for p in ps:
@@ -72,6 +103,12 @@ def _clashes(ps: list[Proposal]) -> None:
 
 def settle(sit: Situation, ps: list[Proposal]) -> list[Proposal]:
     """Drop repeats, share out what's limited, settle clashes. Returns what's left."""
+    from coffwe.sim.controls import DAY_ORDERS
+
+    for p in ps:  # a whole-day order (irrigation, picking crews) starts at midnight: one timed
+        # later in the day is moved to the next day by the estate (M4 found every crew a day late)
+        if p.params.get("action") in DAY_ORDERS and (p.start.hour or p.start.minute):
+            p.start = p.start.replace(hour=0, minute=0, second=0, microsecond=0)
     kept = [p for p in ps if not any(_same_job(o, p) for o in sit.open_orders)]
     rejected = {
         k
@@ -82,11 +119,12 @@ def settle(sit: Situation, ps: list[Proposal]) -> list[Proposal]:
     }
     kept = [p for p in kept if p.key not in rejected]
     cap = capacities(sit)
+    _share_pickers(kept, cap.get("pickers"))
     used: dict = {}
     for p in sorted(kept, key=lambda p: p.rank):
         for k, need in p.uses.items():
             have = cap.get(k)
-            if have is None:
+            if have is None or k == "pickers":
                 continue
             day_used = used.setdefault((k, _day(p)), 0.0)
             if k == "pickers" and day_used + need > have + 1e-9 and have - day_used >= 1:
@@ -206,6 +244,12 @@ def run(
 
 
 def _j(d):
+    import json
+    from decimal import Decimal
+
     from psycopg.types.json import Jsonb
 
-    return Jsonb(d)
+    def plain(o):  # (numbers straight from the database, dates: never crash a plan on them)
+        return float(o) if isinstance(o, Decimal) else str(o)
+
+    return Jsonb(d, dumps=lambda x: json.dumps(x, default=plain))
