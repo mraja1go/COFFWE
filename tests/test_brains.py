@@ -431,3 +431,25 @@ def test_whole_day_orders_start_at_midnight():
     late.start = late.start.replace(hour=6)
     O.settle(FakeSit(today), [late])
     assert late.start.hour == 0
+
+
+def test_the_pest_brain_acts_on_the_borer_before_the_threshold():
+    """M4: the borer grows fast and scouting looks back -- act at 70% of the threshold."""
+    from coffwe.brains.pest import PestBrain
+
+    today = date(2027, 9, 14)
+    est = {
+        (f"crop:B{i}-{v}", k): (500.0, 50.0)
+        for i in range(1, 11)
+        for v in ("AR", "RB")
+        for k in ("hanging_kg", "green_kg")
+    }
+    for bored, expect in ((0.04, "act"), (0.03, None)):  # (past 3.5% acts; 3% waits)
+        sit = FakeSit(
+            today,
+            estimates=est,
+            forecasts=dry_rain(today),
+            rows={"plant_observations": [("B8", "AR", 0.0, bored, 40)]},
+        )
+        ps = [p for p in PestBrain().propose(sit) if p.params.get("product") == "beauveria"]
+        assert (ps[0].urgency if ps else None) == expect

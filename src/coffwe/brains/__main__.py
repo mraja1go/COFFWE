@@ -12,6 +12,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["evaluate"]:
         from coffwe.brains.evaluate import write
 
-        print(write())
+        seed = int(sys.argv[2]) if len(sys.argv) > 2 else None
+        print(write(seed))
     else:
         print(__doc__)

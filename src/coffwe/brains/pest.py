@@ -7,8 +7,13 @@ bored berries), the twin's pest-risk forecasts and its leaf-rust-weather alerts,
 the twin's crop estimate (is there a crop for the borer, is the harvest over?) and tomorrow's
 rain forecast. Three rules:
 
-  beauveria  the berry borer: scouted bored berries past your threshold (or the borer-risk
-             forecast at RISK_ACT+), berries on the bushes, the spray gap respected
+  beauveria  the berry borer: bored berries in the last week's scouting past EARLY_ACTION of
+             your threshold (or the borer-risk forecast at RISK_ACT+), berries on the bushes,
+             the spray gap respected. The borer grows fast and scouting looks back, so waiting
+             for the threshold itself means acting after it's crossed (Phase 5 M4: the first rule
+             -- a 14-day average at the full threshold -- caught 18% of the weeks the true borer
+             was past 5%; acting at 70% of it on the last 7 days caught them all, with false
+             alarms in 3% of the low weeks)
   bordeaux   leaf rust on Arabica: scouted rust past your threshold *and* infection weather
              (the rust-risk forecast, or a leaf-rust-weather alert) -- Bordeaux protects new
              leaves, so it isn't wasted on dry weeks when rust can't spread
@@ -24,8 +29,10 @@ from datetime import date, timedelta
 from coffwe.brains.core import Brain, Proposal, rule
 from coffwe.estate_data import BLOCKS
 
-SCOUT_DAYS = 14
-RISK_ACT = 0.7  # a forecast chance this high acts before the scouts see it
+SCOUT_DAYS = 14  # (leaf rust: two weeks of graded bushes)
+BORER_DAYS = 7  # (the berry borer: the last week only -- it grows fast)
+EARLY_ACTION = 0.7  # act on the borer at this share of your threshold (an action threshold)
+RISK_ACT = 0.5  # a forecast chance this high acts before the scouts see it
 RUST_WEATHER_RISK = 0.5
 SPRAY_RAIN_MM = 5.0
 BORDEAUX_CUSO4_KG_ACRE = 2.0  # (the estate's 1% Bordeaux: equal copper sulphate and lime)
@@ -41,8 +48,8 @@ class PestBrain(Brain):
 
     # --- what it reads ------------------------------------------------------------------------
 
-    def _scouting(self, sit) -> dict[tuple[str, str], dict]:
-        """(block, variety) -> rust share (graded 2+), bored share, bushes seen: the last 14 days."""
+    def _scouting(self, sit, days: int = SCOUT_DAYS) -> dict[tuple[str, str], dict]:
+        """(block, variety) -> rust share (graded 2+), bored share, bushes seen: the last `days` days."""
         out = {}
         for b, v, rust, bored, n in sit.rows(
             "SELECT split_part(tag, '-', 1), split_part(tag, '-', 2),"
@@ -50,7 +57,7 @@ class PestBrain(Brain):
             " avg(bored_of_30 / 30.0) FILTER (WHERE bored_of_30 IS NOT NULL), count(*)"
             " FROM plant_observations WHERE day > %s AND day <= %s AND source IN ('person', 'rover')"
             " GROUP BY 1, 2",
-            (sit.today - timedelta(days=SCOUT_DAYS), sit.today),
+            (sit.today - timedelta(days=days), sit.today),
         ):
             out[(b, v)] = {
                 "rust": None if rust is None else float(rust),
@@ -125,7 +132,8 @@ class PestBrain(Brain):
         rain = self._rain_tomorrow(sit)
         if rain > SPRAY_RAIN_MM:
             return []
-        scout, done = self._scouting(sit), self._sprays(sit)
+        scout, done = self._scouting(sit, BORER_DAYS), self._sprays(sit)
+        act_at = EARLY_ACTION * threshold
         out = []
         for b in BLOCKS:
             units = [v for v in ("AR", "RB") if v in b.plantings]
@@ -145,11 +153,12 @@ class PestBrain(Brain):
             risk = max(
                 (self._risk(sit, "borer_risk", f"{b.code}-{v}") or 0.0 for v in units), default=0.0
             )
-            if bored < threshold and risk < RISK_ACT:
+            if bored < act_at and risk < RISK_ACT:
                 continue
             why = (
-                f"scouts found {bored:.0%} of sampled berries bored in the last {SCOUT_DAYS} days (threshold {threshold:.0%})"
-                if bored >= threshold
+                f"scouts found {bored:.1%} of sampled berries bored in the last {BORER_DAYS} days, past the action level of "
+                f"{act_at:.1%} ({EARLY_ACTION:.0%} of your {threshold:.0%} threshold: the borer grows fast, so act before it's crossed)"
+                if bored >= act_at
                 else f"the borer-risk forecast gives {risk:.0%} for crossing {threshold:.0%} within 4 weeks"
             )
             out.append(

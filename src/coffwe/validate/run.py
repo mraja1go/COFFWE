@@ -66,13 +66,22 @@ MAX_BEHIND_H = 12.0  # further behind its clock than this (the Mac slept, or the
 ARM: str | None = None
 
 
-def configure(arm: str | None) -> None:
-    """Point this process at one arm of the paired evaluation (None = the M9 run)."""
-    global RUN, DB_NAME, WEB_PORT, MQTT_PORT, ARM
+def configure(arm: str | None, seed: int | None = None) -> None:
+    """Point this process at one arm of the paired evaluation (None = the M9 run); another
+    seed gets its own database and folder (so earlier results stay)."""
+    global RUN, DB_NAME, WEB_PORT, MQTT_PORT, ARM, SEED
     if arm is None:
         return
     a = ARMS[arm]
-    ARM, RUN, DB_NAME, WEB_PORT, MQTT_PORT = arm, VAL / a["dir"], a["db"], a["web"], a["mqtt"]
+    tag = "" if seed in (None, 4242) else f"_s{seed}"
+    SEED = seed or 4242
+    ARM, RUN, DB_NAME, WEB_PORT, MQTT_PORT = (
+        arm,
+        VAL / (a["dir"] + tag.replace("_", "-")),
+        a["db"] + tag,
+        a["web"],
+        a["mqtt"],
+    )
 
 
 def db_url(name: str | None = None) -> str:

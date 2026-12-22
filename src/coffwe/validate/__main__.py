@@ -16,12 +16,13 @@ def main() -> None:
     r.add_argument(
         "--arm", choices=["baseline", "brains"], help="Phase 5: one arm of the paired run"
     )
+    r.add_argument("--seed", type=int, default=None, help="Phase 5: another seed (own DB, folder)")
     sub.add_parser("report")
     a = ap.parse_args()
     if a.cmd == "run":
         from coffwe.validate.run import configure, run
 
-        configure(a.arm)
+        configure(a.arm, a.seed)
         print(run(a.days, a.speed))
     else:
         from coffwe.validate.report import write

@@ -52,6 +52,34 @@ against 4, machine-days out 12 against 5. A service does reset a machine's wear 
 the counts are small, and each day in service skips a random draw, so the two estates' machine
 histories part after the first service: this can't be told from chance on one pair of runs.
 
+## A second seed, and a better Pest brain (seed 5151)
+
+The first run's borer gap had a clear cause: scouting looks back, and the borer grows fast, so a
+rule waiting for 5% on a 14-day average acts after the line is crossed. On the seed-4242 run's
+data, that rule caught 18% of the weeks the true borer was past 5%; **acting at 70% of the
+threshold on the last 7 days caught them all**, with false alarms in 3% of the low weeks. The
+Pest brain was changed to that (and the borer-risk trigger lowered from 70% to 50%), and
+checked on a **new seed** (another weather year, other chance events), so the rule wasn't
+judged on the data it was chosen from (`docs/phase5-evaluation-seed5151.md`).
+
+- **Harvest, again on a par:** 98.3% of ripened cherry picked against 98.4%; 3% fewer
+  picker-days.
+- **Water, again better:** 26% fewer water-stressed block-days (630 against 846), for many
+  more pump hours (228 against 48): the brain irrigated 38 block-days to the baseline's 8.
+- **Money:** the rough margin was **1% higher** than the baseline's (₹38.1 lakh against ₹37.6
+  lakh).
+- **Machines:** 11 services; 5 breakdowns against 4, but 9 machine-days out against 11.
+- **Berry borer, still worse:** 14 Beauveria sprays against 23; mean 2.6% against 2.2%, peak
+  9.0% against 6.8%. The peak, though, came from a different cause: **B10's Arabica, late in
+  March, with not one bush scouted for borer there in the week before** (B10 gets about 17
+  bushes graded a week; B8, where the rover works, about 2,100). Acting earlier helps only
+  where someone looks. The baseline doesn't have this blind spot: it samples the *true* level
+  of every block each Saturday.
+
+**Next for the Pest brain:** where the scouts haven't looked, fall back on the weekly pheromone
+**trap counts** (recorded for every block) and the last known level, and send the rover or the
+scouts there. Coverage, not the threshold, is now the gap.
+
 ## Bugs the evaluation found (all fixed)
 
 1. **Every whole-day order ran a day late.** The brains timed irrigation and picking orders for
