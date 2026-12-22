@@ -21,7 +21,12 @@ from coffwe.brains.situation import IST
 
 NIGHTLY_HOUR = 19  # the evening plan for tomorrow (the simulator runs ~2 h ahead: orders for
 # tomorrow must be in before it gets there)
-POLL_S = 1.0
+POLL_S = float(os.environ.get("COFFWE_POLL_S", 1.0))  # (the stepped clock: 0.05)
+
+
+def due_evening(t):
+    """The evening plan due at estate time t: today's from 19:00, yesterday's before."""
+    return t.date() if t.hour >= NIGHTLY_HOUR else t.date() - timedelta(days=1)
 
 
 def api_send(api_url: str):
@@ -55,13 +60,15 @@ class BrainsRunner:
         self.brains = all_brains()
 
     def last_nightly(self, c: psycopg.Connection):
+        """The evening the last plan was for. (A plan made in the morning -- the brains just
+        started -- is last evening's catch-up, not tonight's: tonight's still comes at 19:00.)"""
         r = c.execute("SELECT max(at) FROM brain_runs WHERE kind = 'nightly'").fetchone()[0]
-        return None if r is None else r.astimezone(IST).date()
+        return None if r is None else due_evening(r.astimezone(IST))
 
     def tick(self) -> dict | None:
         with psycopg.connect(self.db_url) as c:
             now = c.execute("SELECT estate_now()").fetchone()[0].astimezone(IST)
-            due_day = now.date() if now.hour >= NIGHTLY_HOUR else now.date() - timedelta(days=1)
+            due_day = due_evening(now)
             last = self.last_nightly(c)
             if last is not None and last >= due_day:
                 return None

@@ -42,6 +42,30 @@ MAX_HOURS_PER_TICK = 24 * 3  # keep the service responsive when the clock races 
 LOOKAHEAD = timedelta(hours=2)  # sensors interpolate to the next hour: simulate it first
 BACKFILL_HOURS = 72  # on a fresh start, the sensors' last three days (for the twin's charts)
 
+# The stepped clock (Phase 5, for evaluations): instead of following the wall clock, estate time
+# moves one hour at a time, and only when everyone has finished with the hour before -- the
+# readings it published are stored, the twin has processed every hour it can, and at the
+# brains' evening hour they have planned. It runs as fast as the slowest of them, never skips
+# their work, and simply waits if the computer sleeps. STEP_TIMEOUT_S is the last resort: if
+# nothing moves for that long, the hour is let go anyway and counted as a stall.
+STEP_TIMEOUT_S = 300.0
+STARTUP_TIMEOUT_S = 1800.0  # (the twin's start: it replays a season of records first...
+CATCHING_UP_H = 6  # ...then the sensors' backfill: this far behind, it's still starting up)
+BRAINS_HOUR = 19  # (coffwe.brains.runner.NIGHTLY_HOUR: the evening plan)
+TWIN_LAG = timedelta(minutes=20)  # (coffwe.twin.runner.ARRIVAL_LAG)
+MAST_WATERMARK = """
+SELECT max(m) FROM (SELECT (SELECT r.measured_at FROM sensor_readings r WHERE r.sensor_id = s.id
+  AND r.received_at <= %(now)s ORDER BY r.measured_at DESC LIMIT 1) m
+  FROM sensors s WHERE s.code LIKE 'WX-CORE-%%') x
+"""
+
+
+def twin_can_reach(now: datetime) -> datetime:
+    """The furthest the twin's next_hour can be at estate time `now`: it closes an hour once
+    the hour is over and TWIN_LAG more has passed (at 02:00 it can have closed 00:00-01:00)."""
+    last = (now - timedelta(hours=1) - TWIN_LAG).replace(minute=0, second=0, microsecond=0)
+    return last + timedelta(hours=1)
+
 
 @dataclass
 class LiveState:
@@ -70,6 +94,11 @@ class LiveEstate:
         self.lock = (
             threading.Lock()
         )  # the estate steps in a worker thread; controls come from the web
+        self.stepped, self.wait_twin, self.wait_brains = False, False, False  # (STEP_TIMEOUT_S)
+        self.hold = False  # stepped: paused by you
+        self.mast_sent = None  # stepped: the newest mast reading published (measured time)
+        self.step_since = time.time()
+        self.steps = {"hours": 0, "stalls": 0, "waiting_for": None}
 
     # --- starting -------------------------------------------------------------------
 
@@ -161,6 +190,11 @@ class LiveEstate:
                 s.feed.add_scout(s.estate)  # M8: the drone's and rover's uploads
         if s.feed is not None:
             due = s.feed.due(now)  # readings whose delivery time has come
+            for m in due:
+                if str(m.get("sensor_code", "")).startswith("WX-CORE-"):
+                    t = m["measured_at"]
+                    if self.mast_sent is None or t > self.mast_sent:
+                        self.mast_sent = t
             changes = s.feed.due_status(now)
             if self.out is not None:
                 self.out.readings(due)
@@ -389,7 +423,90 @@ class LiveEstate:
                     out[f"animal:{a.code}"] = rec
             return out
 
+    # --- the stepped clock -------------------------------------------------------------
+
+    def step_clock(self) -> None:
+        """Stepped mode: the clock stands still; pace() moves it on."""
+        self.stepped = True
+        with self.lock:
+            now = self.s.clock.now()  # (on the hour: the steps are whole hours)
+            self.s.clock.set(running=False, sim=now.replace(minute=0, second=0, microsecond=0))
+        self._publish_clock()
+
+    def pace(self) -> bool:
+        """Move the stepped clock on an hour if everyone is done with this one."""
+        if not self.stepped or self.hold:
+            return False
+        with self.lock:
+            now = self.s.clock.now()
+            if self.s.estate.now < now + LOOKAHEAD or self.s.written_through < self.s.estate.day:
+                return False  # (the estate itself first: tick() hasn't caught up)
+        waiting = self._waiting_for(now)
+        slow = waiting and ("starting" in waiting or "daily" in waiting)  # (long, legitimately)
+        limit = STARTUP_TIMEOUT_S if slow else STEP_TIMEOUT_S
+        if waiting and time.time() - self.step_since < limit:
+            self.steps["waiting_for"] = waiting
+            return False
+        if waiting:
+            self.steps["stalls"] += 1
+            print(
+                f"stepped clock: {now:%Y-%m-%d %H:%M} let go after {limit:.0f} s"
+                f" waiting for {waiting}",
+                flush=True,
+            )
+        with self.lock:
+            self.s.clock.set(sim=now + timedelta(hours=1))
+        self._publish_clock()
+        self.steps["hours"] += 1
+        self.steps["waiting_for"] = None
+        self.step_since = time.time()
+        return True
+
+    def _waiting_for(self, now: datetime) -> str | None:
+        """Who isn't done with estate time `now` yet (None: everyone is)."""
+        import psycopg
+
+        local = now.astimezone(IST_ZONE)
+        with psycopg.connect(self.pg_url) as c:
+            if self.mast_sent is not None:
+                stored = c.execute(MAST_WATERMARK, {"now": now}).fetchone()[0]
+                if stored is None or stored < self.mast_sent:
+                    return "ingestion (readings published but not stored yet)"
+            twin = c.execute(
+                "SELECT next_hour, seen, blocked, daily_done FROM twin_runs"
+                " WHERE next_hour IS NOT NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if twin is None and self.wait_twin:
+                return "the twin (starting up)"
+            if twin is not None:
+                next_hour, seen, blocked, daily_done = twin
+                if seen is None or seen < now:
+                    return "the twin (hasn't looked at this hour yet)"
+                can_reach = twin_can_reach(now)
+                if next_hour < can_reach and not blocked:
+                    far = can_reach - next_hour > timedelta(hours=CATCHING_UP_H)
+                    return (  # (far behind: its start-up backfill -- the start-up allowance)
+                        f"the twin ({'starting up: ' if far else ''}at"
+                        f" {next_hour.astimezone(IST_ZONE):%d %b %H:%M}, can reach"
+                        f" {can_reach.astimezone(IST_ZONE):%d %b %H:%M})"
+                    )
+                yesterday = local.date() - timedelta(days=1)
+                if daily_done is not None and local.hour >= 3 and daily_done < yesterday:
+                    return f"the twin's daily work (done through {daily_done})"
+            if self.wait_brains and local.hour == BRAINS_HOUR:
+                planned = c.execute(  # (tonight's: made at or after 19:00)
+                    "SELECT count(*) FROM brain_runs WHERE kind = 'nightly' AND at >= %s",
+                    (local.replace(minute=0, second=0, microsecond=0),),
+                ).fetchone()[0]
+                if not planned:
+                    return "the brains' evening plan"
+        return None
+
     def set_clock(self, speed: float | None = None, running: bool | None = None) -> dict:
+        if self.stepped:  # (the stepped clock stays stopped; pausing holds it there)
+            if running is not None:
+                self.hold = not running
+            return self.status()
         with self.lock:
             self.s.clock.set(speed=speed, running=running)
         self._publish_clock()
@@ -402,6 +519,7 @@ class LiveEstate:
             **s.clock.as_dict(),
             "simulated_until": s.estate.now.isoformat(),
             "behind_hours": max(0.0, (s.clock.now() - s.estate.now).total_seconds() / 3600),
+            **({"stepped": self.steps, "running": not self.hold} if self.stepped else {}),
             "written_through": s.written_through.isoformat(),
             "sensors": None
             if s.feed is None

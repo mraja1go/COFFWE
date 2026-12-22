@@ -49,7 +49,9 @@ def main() -> None:
         checkpoint = Path("data/twin/twin.pkl").resolve()
         # A stop (SIGTERM from the live service) exits cleanly, so the twin saves its state.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        TwinRunner(psycopg_url(os.environ["DATABASE_URL"]), checkpoint=checkpoint).run()
+        from coffwe.twin.progress import run
+
+        run(TwinRunner(psycopg_url(os.environ["DATABASE_URL"]), checkpoint=checkpoint))
     elif args.command == "serve":
         import uvicorn
 

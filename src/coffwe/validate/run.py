@@ -75,12 +75,13 @@ def configure(arm: str | None, seed: int | None = None) -> None:
     a = ARMS[arm]
     tag = "" if seed in (None, 4242) else f"_s{seed}"
     SEED = seed or 4242
+    offset = 0 if not tag else 10 + SEED % 100  # (own ports: seeds can run side by side)
     ARM, RUN, DB_NAME, WEB_PORT, MQTT_PORT = (
         arm,
         VAL / (a["dir"] + tag.replace("_", "-")),
         a["db"] + tag,
-        a["web"],
-        a["mqtt"],
+        a["web"] + offset,
+        a["mqtt"] + offset,
     )
 
 
@@ -177,7 +178,10 @@ def _db_mb() -> float:
         return c.execute("SELECT pg_database_size(current_database())").fetchone()[0] / 2**20
 
 
-def run(days: int = DAYS, speed: float = SPEED) -> Path:
+def run(days: int = DAYS, speed: float = SPEED, stepped: bool = False) -> Path:
+    """`stepped`: the estate's clock moves an hour only when the sensors' data is stored, the
+    twin has caught up and (at 19:00) the brains have planned -- as fast as the computer allows,
+    and immune to sleep. Otherwise it follows the wall clock at `speed`."""
     env = prepare()
     log = (RUN / "live.log").open("w")
     t_wall = time.time()
@@ -194,6 +198,7 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
             str(WEB_PORT),
             "--seed",
             str(SEED),
+            *(["--stepped"] if stepped else []),
         ],
         cwd=RUN,
         env=env,
@@ -204,7 +209,8 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
     manifest = {
         "arm": ARM,
         "seed": SEED,
-        "speed": speed,
+        "speed": None if stepped else speed,
+        "clock": "stepped" if stepped else "wall",
         "days": days,
         "started_wall": datetime.now().isoformat(),
         "samples": [],
@@ -234,7 +240,7 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
         manifest |= {"start": start.isoformat(), "bootstrap_s": round(boot, 1)}
         next_capture = CAPTURE_EVERY
         while True:
-            time.sleep(15)
+            time.sleep(2 if stepped else 15)  # (stepped: an estate day can pass in ~20 s)
             e = api("estate")
             now = datetime.fromisoformat(e["sim_time"])
             day = (now - start).total_seconds() / 86400
@@ -246,6 +252,7 @@ def run(days: int = DAYS, speed: float = SPEED) -> Path:
                     "rss_mb": round(_rss_mb(proc.pid), 1),
                     "db_mb": round(_db_mb(), 1),
                     "error": e.get("error"),
+                    **({"stalls": e["stepped"]["stalls"]} if e.get("stepped") else {}),
                 }
             )
             if (e.get("behind_hours") or 0) > MAX_BEHIND_H:

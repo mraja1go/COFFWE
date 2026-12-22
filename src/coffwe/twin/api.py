@@ -84,6 +84,14 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
                     if first:  # (the full story once; it repeats every tick until fixed)
                         traceback.print_exc()
                     print(f"live estate tick failed: {exc!r}"[:300], flush=True)
+                if live.stepped:  # the stepped clock: move on as soon as everyone is ready
+                    try:
+                        moved = await asyncio.to_thread(live.pace)
+                    except Exception as exc:
+                        print(f"stepped clock: {exc!r}"[:300], flush=True)
+                        moved = False
+                    await asyncio.sleep(0.0 if moved else 0.05)
+                    continue
                 await asyncio.sleep(LIVE_TICK_S)
 
         tasks = [asyncio.create_task(loop())]

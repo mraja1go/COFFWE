@@ -118,7 +118,9 @@ class WaterBrain(Brain):
                 if variety not in b.plantings:
                     continue
                 m, d = pol.get(key)
-                if sit.tomorrow < date(sit.today.year, m, d) or (b.code, variety) in opened:
+                # (tomorrow's year: on 31 December "this year's" 20 February is long past --
+                # P5 M4: every brain-run estate forced its blossom on 1 January)
+                if sit.tomorrow < date(sit.tomorrow.year, m, d) or (b.code, variety) in opened:
                     continue
                 mm = float(pol.get("blossom_mm", 25))
                 if any(x >= 0.8 * mm for _, x in done.get(b.code, [])):

@@ -125,6 +125,11 @@ def main() -> None:
     r.add_argument("--host", default="127.0.0.1")
     r.add_argument("--port", type=int, default=8000)
     r.add_argument("--seed", type=int, default=42, help="for a fresh estate (M9 validation)")
+    r.add_argument(
+        "--stepped",
+        action="store_true",
+        help="evaluations: the clock moves an hour when everyone is done with the last",
+    )
     args = parser.parse_args()
 
     import uvicorn
@@ -135,6 +140,9 @@ def main() -> None:
 
     load_dotenv()
     db_url = os.environ["DATABASE_URL"]
+    if args.stepped:  # (the twin and brains look for new work often: they set the pace)
+        os.environ["COFFWE_POLL_S"] = "0.05"
+        os.environ["COFFWE_FLUSH_S"] = "0.05"  # (ingestion: store readings sooner)
     stop_leftovers()
     procs = [] if args.no_sensors else start_sensor_services()
     live = LiveEstate(db_url, sensors=not args.no_sensors, seed=args.seed)
@@ -144,7 +152,12 @@ def main() -> None:
     except BaseException:
         stop_children([p.pid for p in procs])  # don't leave them running on a failed start
         raise
-    print(f"Estate {info['start']}: estate time {info['sim_time']}, speed {info['speed']:g}x")
+    if args.stepped:
+        live.step_clock()
+        live.wait_twin, live.wait_brains = not args.no_twin, not args.no_brains
+        print(f"Estate {info['start']}: estate time {info['sim_time']}, stepped clock")
+    else:
+        print(f"Estate {info['start']}: estate time {info['sim_time']}, speed {info['speed']:g}x")
     if not args.no_twin:
         start_twin(procs)  # after the estate is up (a fresh estate has just reset the tables)
     if not args.no_brains:

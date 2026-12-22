@@ -320,7 +320,7 @@ def test_beauveria_from_scouting_bordeaux_only_in_infection_weather_and_never_be
         for k in ("hanging_kg", "green_kg")
     }
     scouting = [
-        ("B8", "AR", 0.20, 0.12, 40)
+        ("B8", "AR", 0.20, 0.12, 40, 40)
     ]  # 20% of bushes rusty (grade 2+), 12% of berries bored
     sit = FakeSit(
         today, estimates=est, forecasts=dry_rain(today), rows={"plant_observations": scouting}
@@ -449,7 +449,72 @@ def test_the_pest_brain_acts_on_the_borer_before_the_threshold():
             today,
             estimates=est,
             forecasts=dry_rain(today),
-            rows={"plant_observations": [("B8", "AR", 0.0, bored, 40)]},
+            rows={"plant_observations": [("B8", "AR", 0.0, bored, 40, 40)]},
         )
         ps = [p for p in PestBrain().propose(sit) if p.params.get("product") == "beauveria"]
         assert (ps[0].urgency if ps else None) == expect
+
+
+def test_a_morning_start_still_plans_that_evening():
+    """M4: brains started at 10:00 caught up on last evening's plan -- and then skipped
+    tonight's, taking the morning's run for it."""
+    from datetime import datetime
+
+    from coffwe.brains.runner import due_evening
+    from coffwe.brains.situation import IST
+
+    morning, evening = datetime(2027, 1, 5, 10, tzinfo=IST), datetime(2027, 1, 5, 19, tzinfo=IST)
+    assert due_evening(morning) == date(2027, 1, 4)  # (the catch-up: last evening's)
+    assert due_evening(evening) == date(2027, 1, 5)  # tonight's is still due
+
+
+def test_the_pest_brain_falls_back_on_the_traps_where_nobody_scouted():
+    """Seed 5151: the borer peaked in a block with no borer scouting that week."""
+    from coffwe.brains.pest import PestBrain
+
+    today = date(2027, 3, 20)
+    est = {
+        (f"crop:B{i}-{v}", k): (500.0, 50.0)
+        for i in range(1, 11)
+        for v in ("AR", "RB")
+        for k in ("hanging_kg", "green_kg")
+    }
+
+    def beauveria(scouting, traps):
+        sit = FakeSit(
+            today,
+            estimates=est,
+            forecasts=dry_rain(today),
+            rows={"plant_observations": scouting, "trap_counts": traps},
+        )
+        return {
+            p.params["block"]: p
+            for p in PestBrain().propose(sit)
+            if p.params.get("product") == "beauveria"
+        }
+
+    trap = [("B10", today, 27.0)]  # 27 beetles a trap
+    unscouted = beauveria([], trap)
+    assert "B10" in unscouted and "traps are the best guide" in unscouted["B10"].evidence
+    assert "B10" not in beauveria(
+        [("B10", "AR", 0.0, 0.01, 40, 40)], trap
+    )  # (well scouted, low: 27 isn't enough)
+    assert "B10" in beauveria(
+        [("B10", "AR", 0.0, 0.01, 40, 40)], [("B10", today, 31.0)]
+    )  # (30+: act anyway)
+    assert "B10" not in beauveria(
+        [("B10", "AR", 0.0, 0.10, 3, 3)], []
+    )  # (3 bushes: too few to act on)
+
+
+def test_no_blossom_irrigation_on_new_years_eve():
+    """M4: on 31 December the blossom deadline was read in the old year, so every block was
+    'past 20 February' -- and got blossom irrigation on 1 January, two months early."""
+    from coffwe.brains.water import WaterBrain
+
+    eve = date(2026, 12, 31)
+    sit = FakeSit(eve, estimates={}, forecasts=dry_rain(eve))
+    assert not [p for p in WaterBrain().propose(sit) if p.rule == "blossom"]
+    late = date(2027, 2, 21)  # (past Robusta's date, nothing blossomed: it still acts)
+    sit = FakeSit(late, estimates={}, forecasts=dry_rain(late))
+    assert [p for p in WaterBrain().propose(sit) if p.rule == "blossom"]

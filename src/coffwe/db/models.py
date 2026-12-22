@@ -13,6 +13,7 @@ from sqlalchemy import (
     REAL,
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -1005,6 +1006,13 @@ class TwinRun(Base):
     model_fingerprint: Mapped[str] = mapped_column(String(64))
     resynced: Mapped[bool] = mapped_column(server_default="false")
     notes: Mapped[str | None] = mapped_column(Text)
+    # Its progress, for the stepped clock (P5): the first hour not yet processed, the estate
+    # time it last looked at, whether it is waiting for readings the clock must bring, and the
+    # last day its daily estimators ran.
+    next_hour: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    blocked: Mapped[bool | None] = mapped_column()
+    daily_done: Mapped[date | None] = mapped_column(Date)
 
 
 class TwinState(Base):

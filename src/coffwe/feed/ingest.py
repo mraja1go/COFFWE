@@ -35,7 +35,7 @@ from coffwe.feed.truth import REPORT_MINUTES
 
 LATE_AFTER = timedelta(minutes=2 * REPORT_MINUTES)
 BATCH_SIZE = 2000
-FLUSH_EVERY_S = 0.5
+FLUSH_EVERY_S = float(os.environ.get("COFFWE_FLUSH_S", 0.5))  # (the stepped clock: 0.05)
 AGGREGATES = ("sensor_readings_hourly", "sensor_readings_daily")
 REFRESH_LOOKBACK = timedelta(days=3)  # late bursts can be ~half a day behind
 CLIENT_ID = "coffwe-ingest"
