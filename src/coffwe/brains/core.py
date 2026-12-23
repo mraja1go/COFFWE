@@ -75,6 +75,22 @@ class Brain:
         """Why this proposal needs a person even when the brain may act (None = fine)."""
         return None
 
+    def needs(self, sit) -> list[tuple[str, str]]:
+        """The twin's estimates (entity, attribute) its rules can't do without."""
+        return []
+
+    def not_ready(self, sit) -> str | None:
+        """Why it can't take over yet (None: ready) -- the estimates it needs aren't there."""
+        need = self.needs(sit)
+        missing = [(e, a) for e, a in need if sit.estimate(e, a) is None]
+        if not missing:
+            return None
+        e, a = missing[0]
+        return (
+            f"the twin has no estimate yet for {len(missing)} of {len(need)} things it needs"
+            f" (e.g. {e} {a})"
+        )
+
 
 def rule(fn):
     """Mark a brain method as one of its rules."""

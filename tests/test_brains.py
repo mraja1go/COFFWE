@@ -27,6 +27,7 @@ def test_a_brain_that_is_on_takes_its_area_from_the_baseline():
     assert not m.handed_over("water")
     for level in ("advise", "act"):
         m.pol = {"brain_water": level, "brain_harvest": level}
+        m.pol |= {"brain_water_ready": True, "brain_harvest_ready": True}  # (and ready)
         assert m.handed_over("water") and m.handed_over("harvest")
         assert not m.irrigation_for(date(2027, 3, 20), None).any()  # (no baseline irrigation)
 
@@ -288,7 +289,7 @@ def test_the_pest_and_herd_handovers_stop_the_baselines_own_jobs():
     from coffwe.sim.rng import stream
 
     m = BaselineManagement()
-    m.pol = {"brain_pest": "act", "ipm": True}
+    m.pol = {"brain_pest": "act", "brain_pest_ready": True, "ipm": True}
 
     class Pests:
         trapping, traps = False, {}
@@ -300,6 +301,7 @@ def test_the_pest_and_herd_handovers_stop_the_baselines_own_jobs():
         c.stores_kg = 5.0
     bees.pol = {
         "brain_herd": "act",
+        "brain_herd_ready": True,
         "hive_round_day": 5,
         "sugar_feeding": True,
         "sugar_feed_below_kg": 9.0,
@@ -387,8 +389,10 @@ def test_herd_feeds_short_hives_services_risky_machines_and_minds_the_pulper():
     assert pulper.urgency == "urgent" and "needed this time of year" in pulper.outside_limits
     assert ps["Service TILLER-01 tomorrow"].outside_limits is None
     sit.alerts = [{"entity": "asset:PULPER-01", "kind": "broken down"}]
+    sit._rows["entity_state"] = [("asset:PULPER-01", "faulty")]  # (and still faulty in the log)
     repair = next(p for p in HerdBrain().propose(sit) if p.title.startswith("Repair PULPER-01"))
     assert repair.outside_limits is None  # (a repair of a broken pulper goes ahead)
+    assert repair.params["repair"] is True
 
 
 def test_the_glean_order_is_a_checked_order():
@@ -611,3 +615,118 @@ def test_a_picking_crew_doesnt_decide_a_spray_irrigation_clash():
     out = {p.key: p for p in settle(FakeSit(date(2027, 3, 22)), [pick, spray, water])}
     assert out["pick:B10"].conflict is None and out["spray:B10"].conflict is None
     assert out["irrigate:B10"].conflict  # (the spray, which can go ahead, wins)
+
+
+def test_repairs_only_for_machines_still_broken_and_never_a_day_out_after():
+    """M4: the twin's 'broken down' alert lingers a day after the repair; the brain's hurried
+    repair then arrived for a working machine -- and the estate took it out for a day."""
+    from datetime import datetime
+
+    from coffwe.brains.herd import HerdBrain
+    from coffwe.brains.situation import IST
+
+    today = date(2027, 1, 15)
+    alert = [{"entity": "asset:TILLER-01", "kind": "broken down"}]
+    still = FakeSit(today, rows={"entity_state": [("asset:TILLER-01", "faulty")]})
+    still.alerts, still.now = alert, datetime(2027, 1, 15, 19, tzinfo=IST)
+    ps = [p for p in HerdBrain().propose(still) if p.params.get("asset") == "TILLER-01"]
+    assert ps and ps[0].params.get("repair") is True
+    fixed = FakeSit(today, rows={"entity_state": [("asset:TILLER-01", "operational")]})
+    fixed.alerts, fixed.now = alert, still.now
+    assert not [p for p in HerdBrain().propose(fixed) if p.params.get("asset") == "TILLER-01"]
+
+
+def test_a_late_repair_order_leaves_a_working_machine_alone():
+    from types import SimpleNamespace
+
+    from coffwe.sim.estate import Estate
+
+    est = Estate.__new__(Estate)
+    m = SimpleNamespace(code="TILLER-01", status="operational", back_on=None)
+    est.machines = SimpleNamespace(machines={"TILLER-01": m}, _event=lambda *a: None)
+    est.day = date(2027, 1, 16)
+    est.harvest = SimpleNamespace(ledger=None)
+    out = est.execute({"action": "service", "asset": "TILLER-01", "repair": True})
+    assert "already back" in out["note"] and m.status == "operational"
+    out = est.execute({"action": "service", "asset": "TILLER-01"})  # (a real service still is one)
+    assert m.status == "maintenance"
+
+
+def test_a_brain_takes_over_only_once_it_has_the_estimates_it_needs(monkeypatch):
+    """M4: a brain switched on with a cold twin sent no crews for three days."""
+    from coffwe.brains import orchestrator as O
+    from coffwe.brains.harvest import HarvestBrain
+
+    today = date(2027, 1, 5)
+    cold = FakeSit(today, policy={"brain_harvest": "act"})
+    flips = []
+    monkeypatch.setattr(O, "Situation", lambda c, now: cold)
+
+    class Conn:
+        def commit(self):
+            pass
+
+        def execute(self, *a):
+            return type(
+                "R", (), {"fetchone": lambda s: None, "fetchall": lambda s: [], "rowcount": 0}
+            )()
+
+    s = O.run(
+        Conn(),
+        cold.now,
+        [HarvestBrain()],
+        lambda p: pytest.fail("not ready: nothing sent"),
+        set_ready=lambda b, r, why: flips.append((b, r)),
+    )
+    assert flips == [] and "harvest" in s["not_ready"]  # (already not ready: no flip; nothing sent)
+    est = {
+        (f"crop:B{i}-{v}", k): (100.0, 10.0)
+        for i in range(1, 11)
+        for v in ("AR", "RB")
+        for k in ("ripe_kg", "overripe_kg")
+    }
+    warm = FakeSit(today, policy={"brain_harvest": "act"}, estimates=est)
+    monkeypatch.setattr(O, "Situation", lambda c, now: warm)
+    O.run(
+        Conn(),
+        warm.now,
+        [HarvestBrain()],
+        lambda p: {"id": 1},
+        set_ready=lambda b, r, why: flips.append((b, r)),
+    )
+    assert flips == [("harvest", True)]
+
+
+def test_the_baseline_keeps_an_area_until_its_brain_is_ready():
+    """The estate hands its models a brain that's on but not ready as 'off'."""
+    from coffwe.sim.controls import ControlBook
+    from coffwe.sim.estate import Estate
+
+    est = Estate(7, date(2026, 1, 1))
+    t0 = est.now
+    est.controls = ControlBook()
+    est.controls.add("policy", {"brain_water": "act"}, t0, None, t0)
+    est._begin_day()
+    assert not est.manager.handed_over("water")  # (on, not ready: the baseline irrigates)
+    est.controls.add("policy", {"brain_water_ready": True}, t0, None, t0)
+    est._begin_day()
+    assert est.manager.handed_over("water")
+
+
+def test_a_machine_serviced_today_isnt_serviced_again_tomorrow():
+    """M4: today's service isn't in the machine log till the day's books are written."""
+    from coffwe.brains.herd import HerdBrain
+
+    today = date(2027, 2, 3)
+    fc = {"machine_failure": [{"entity": "asset:VALVE-B2", "day": today, "value": 0.3}]}
+    sit = FakeSit(today, forecasts=fc)
+    assert [p for p in HerdBrain().propose(sit) if p.params.get("asset") == "VALVE-B2"]
+    sit.open_orders = [
+        {
+            "id": 1,
+            "params": {"action": "service", "asset": "VALVE-B2"},
+            "start": None,
+            "status": "done",
+        }
+    ]
+    assert not [p for p in HerdBrain().propose(sit) if p.params.get("asset") == "VALVE-B2"]

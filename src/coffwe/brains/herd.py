@@ -33,6 +33,9 @@ CRITICAL = {  # machine prefix -> months when a day out of action needs a person
 
 
 class HerdBrain(Brain):
+    def needs(self, sit):
+        return [(f"hive:{h}", "stores_kg") for h in sorted(self._occupied(sit))]
+
     name = "herd"
     title = "Herd, hives & machines brain"
     about = "Hive feeding and honey harvests from the twin's stores; machine service from the risk forecast"
@@ -150,7 +153,29 @@ class HerdBrain(Brain):
                 (sit.today - timedelta(days=RECENT_SERVICE_DAYS), sit.today),
             )
         }
-        broken = {a["entity"].split(":", 1)[1] for a in sit.alerts if a["kind"] == "broken down"}
+        # broken: the twin's alert *and* still faulty in the latest machine log (the alert
+        # lingers a day after the repair -- P5 M4: repairs ordered for repaired machines)
+        faulty_now = {
+            e.split(":", 1)[1]
+            for e, status in sit.rows(
+                "SELECT DISTINCT ON (entity) entity, status FROM entity_state"
+                " WHERE entity LIKE 'asset:%%' AND time <= %s ORDER BY entity, time DESC",
+                (sit.now,),
+            )
+            if status == "faulty"
+        }
+        # ...and services already ordered (today's isn't in the machine log till the day's books
+        # are written -- P5 M4: valves serviced two days running)
+        recent |= {
+            o["params"].get("asset")
+            for o in sit.open_orders
+            if o["params"].get("action") == "service"
+        }
+        broken = {
+            a["entity"].split(":", 1)[1]
+            for a in sit.alerts
+            if a["kind"] == "broken down" and a["entity"].split(":", 1)[1] in faulty_now
+        }
         out = []
         for asset in sorted(set(risk) | broken):
             p = risk.get(asset, 0.0)
@@ -174,7 +199,8 @@ class HerdBrain(Brain):
                     urgency=urgency,
                     title=f"{'Repair' if asset in broken else 'Service'} {asset} tomorrow",
                     evidence=why[0].upper() + why[1:] + ".",
-                    params={"action": "service", "asset": asset},
+                    params={"action": "service", "asset": asset}
+                    | ({"repair": True} if asset in broken else {}),
                     start=sit.at(sit.tomorrow, 8),
                     key=f"service:{asset}",
                     uses={"mechanic": 1},

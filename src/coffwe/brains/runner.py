@@ -54,9 +54,30 @@ def api_send(api_url: str):
     return send
 
 
+def api_ready(api_url: str):
+    """Tell the live estate a brain is (or is no longer) ready to take over its area."""
+
+    def set_ready(brain: str, ready: bool, why: str) -> None:
+        body = {
+            "kind": "policy",
+            "params": {f"brain_{brain}_ready": ready},
+            "note": f"{brain} brain {'ready to take over' if ready else 'not ready'}: {why}"[:200],
+        }
+        req = urllib.request.Request(
+            f"{api_url}/api/estate/controls",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+
+    return set_ready
+
+
 class BrainsRunner:
     def __init__(self, db_url: str, api_url: str) -> None:
-        self.db_url, self.send = db_url, api_send(api_url)
+        self.db_url, self.send, self.set_ready = db_url, api_send(api_url), api_ready(api_url)
         self.brains = all_brains()
 
     def last_nightly(self, c: psycopg.Connection):
@@ -72,7 +93,7 @@ class BrainsRunner:
             last = self.last_nightly(c)
             if last is not None and last >= due_day:
                 return None
-            return run(c, now, self.brains, self.send, kind="nightly")
+            return run(c, now, self.brains, self.send, kind="nightly", set_ready=self.set_ready)
 
     def run_forever(self) -> None:
         print(

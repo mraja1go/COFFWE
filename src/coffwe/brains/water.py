@@ -42,6 +42,9 @@ def water_m3(block, mm: float) -> float:
 
 
 class WaterBrain(Brain):
+    def needs(self, sit):
+        return [(f"block:{b.code}", "available_water") for b in BLOCKS]
+
     name = "water"
     title = "Water brain"
     about = "Blossom, backing and dry-spell irrigation, within the reservoir"

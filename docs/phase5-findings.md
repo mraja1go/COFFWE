@@ -26,35 +26,40 @@ the database, the twin and, in one of them, the brains.
 
 | | Seed 4242 | Seed 5151 | Seed 6262 |
 |---|---|---|---|
-| Share of the ripe crop picked | 94.3% / 95.0% | 94.2% / 94.2% | 96.6% / 96.9% |
-| Picker-days | 0% | +3% | -1% |
+| Share of the ripe crop picked | 94.1% / 95.0% | 94.4% / 94.2% | 97.0% / 96.9% |
+| Picker-days | -2% | +4% | +2% |
 | Water-stressed block-days (truth) | 0% | -2% | +6% |
 | Irrigation pump hours | -17% | +25% | -44% |
-| Berry borer, mean (truth) | 2.0% / 1.8% | 2.4% / 2.1% | 1.1% / 1.1% |
-| Berry borer, peak | 5.8% / 4.9% | 7.5% / 6.8% | 4.7% / 4.6% |
-| Beauveria sprays | 12 / 12 | 17 / 20 | 6 / 4 |
+| Berry borer, mean (truth) | 2.0% / 1.8% | 2.3% / 2.1% | 1.0% / 1.1% |
+| Berry borer, peak | 4.8% / 4.9% | 6.9% / 6.8% | 4.7% / 4.6% |
+| Beauveria sprays | 10 / 12 | 18 / 20 | 8 / 4 |
 | Honey | +5% | -2% | -1% |
-| Machine breakdowns | 6 / 4 | 6 / 4 | 4 / 3 |
-| Rough margin | -1% | -1% | 0% |
+| Machine breakdowns | 4 / 4 | 6 / 4 | 3 / 3 |
+| Machine-days out of action | 6 / 5 | 9 / 11 | 4 / 4 |
+| Rough margin | -1% | -1% | -1% |
 
 - **Harvest -- on a par, without seeing the truth.** Within a point of the truth-peeking manager
-  on every seed, with about the same picker-days.
+  on every seed.
 - **Water -- on a par.** About the same water stress, mostly with less water. (Earlier runs
   showed the Water brain 15-26% *better*: that was the New Year's Eve bug watering every block in
   January -- see below.)
-- **Berry borer -- close, slightly worse.** Mean 0.1-0.3 points higher on two seeds, peaks
-  0.1-0.9 points higher. Down from a 3.6-point gap on seed 5151 before the fixes. What's left is
-  sensing: in seed 5151's block B10 the true borer sat at 4% for weeks while scouting read
-  2.4-3.3% and the traps 15-21 a trap -- both under their action levels. The baseline doesn't
-  have that gap: it samples the true infestation.
+- **Berry borer -- on a par.** Peaks within 0.1 point on all three seeds; the mean 0.1-0.2 points
+  higher on two. (Seed 5151's peak was 10.4% against 6.8% before the orchestrator fixes.) A
+  remaining limit is sensing: a block's true borer can sit above both scouting's and the traps'
+  action levels for weeks -- the baseline doesn't have that gap, it samples the true infestation.
 - **Bees -- the same.** Same colonies lost; honey within 5%.
-- **Machines -- more breakdowns on every seed** (6/4, 6/4, 4/3) despite the Herd brain's
-  services. Each count is small, but three out of three is a pattern worth a look (open).
+- **Machines -- on a par** once two bugs were fixed (below): breakdowns 4/4, 6/4, 3/3 and
+  machine-days out 6/5, 9/11, 4/4. Both estates use every machine the same amount (within a few
+  percent); which machine breaks when is the simulator's dice, which part ways as soon as the
+  estates' decisions do. The breakdown-risk forecast is too weak to service by: at 5% risk,
+  machines broke down within 30 days only 2.5x as often as average (about 15 services, each a day
+  out of action, per breakdown caught), above 10% *less* often -- so the 20% trigger stays, and a
+  better model is Phase 6 work.
 - **Money -- within 1%.**
 
 **In short: rules that know only what a real estate could know match a manager who peeks at the
-truth within about one percent on the harvest, water and money, and trail it slightly on the
-berry borer.**
+truth within about one percent on the harvest, water, the berry borer, the bees, the machines and
+the money.**
 
 ## How the Pest brain got here
 
@@ -77,6 +82,17 @@ the brains have planned: ~75-90 minutes a pair, side by side, immune to sleep. A
 5 minutes (30 at start-up or for the twin's daily work) lets the hour go and is counted as a
 stall on the scorecard. The twin reports its progress to `twin_runs` from `twin/progress.py`,
 outside the twin's fingerprint, so a running twin doesn't start over.
+
+## Readiness before handover
+
+A brain that is on takes over its area only once it is **ready**: the twin has the estimates its
+rules need (soil water for Water, the crop estimate for Harvest and Pest, hive stores for Herd).
+Each evening the brains check and say so (a ready switch per area, set through the estate's API,
+not shown among your policies); each morning the estate treats a brain that is on but not ready
+as off, so the baseline keeps doing the job. A 12-day cold start (brains on at day 0, a fresh
+twin): the twin had its estimates by that evening, the brains took over next morning, and
+picking never paused (972 kg on day 0 under the baseline, then 890, 866 ... under the brains) --
+where the first runs' cold start sent no crews for three days.
 
 ## Bugs the evaluation found (all fixed)
 
@@ -104,15 +120,19 @@ outside the twin's fingerprint, so a running twin doesn't start over.
 11. **The stepped clock's own:** an off-by-one in the hour the twin can close (a deadlock broken
     only by the timeout), a start-up race before the twin reported, and a deadlock between the
     twin's daily work and a mast outage whose readings only the clock brings.
-12. **The scorecard's picked share** left out cherry already ripe at the start (it read 107%).
+12. **Hurried repairs for repaired machines.** The twin's "broken down" alert lingers a day
+    after the repair; the Herd brain's hurried repair then arrived for a working machine, and the
+    estate took it out of action for a day as a "service" (every one of the 13 "services" on seed
+    4242). Repairs now go only to machines still faulty in the log, and a late one does nothing.
+13. **Services two days running:** today's service isn't in the machine log till the day's books
+    are written; services already ordered now count.
+14. **The scorecard's picked share** left out cherry already ripe at the start (it read 107%).
 
 ## What to do next (your decisions)
 
 - **Pest brain:** lower action levels where scouting is thin, or a scouting order (send the
   people or the rover to a block) -- the remaining borer gap is sensing.
-- **Machines:** why the brains' arm breaks down more on every seed despite services.
-- **Readiness before handover:** keep the baseline in charge of an area until its brain has
-  the estimates it needs (the cold start).
+- **Machines:** a better breakdown-risk model (Phase 6) before preventive service pays.
 - **More seeds** (with the stepped clock, about an hour each, several at once) for firm numbers
   on rare events -- and a set of training seeds for Phase 6, kept apart from these test seeds.
 - **Brains on the live estate:** Pest and Herd are still off; Herd's feeding needs your yes while

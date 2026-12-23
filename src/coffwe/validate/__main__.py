@@ -23,13 +23,16 @@ def main() -> None:
         action="store_true",
         help="the clock moves an hour when everyone is done with the last (ignores --speed)",
     )
+    r.add_argument(
+        "--warmup", type=float, default=5.0, help="Phase 5: estate days before the brains go on"
+    )
     sub.add_parser("report")
     a = ap.parse_args()
     if a.cmd == "run":
         from coffwe.validate.run import configure, run
 
         configure(a.arm, a.seed)
-        print(run(a.days, a.speed, a.stepped))
+        print(run(a.days, a.speed, a.stepped, a.warmup))
     else:
         from coffwe.validate.report import write
 

@@ -166,18 +166,30 @@ def run(
     brains: list[Brain],
     send: Callable[[Proposal], dict],
     kind: str = "nightly",
+    set_ready: Callable[[str, bool, str], None] | None = None,
 ) -> dict:
     sit = Situation(conn, now)
     levels = {b.name: sit.level(b.name) for b in brains}
-    proposals, errors = [], {}
+    proposals, errors, waiting = [], {}, {}
     for b in brains:
         if levels[b.name] == "off":
+            continue
+        # Ready to take over? (the estimates its rules need are there) -- until it is, the
+        # baseline keeps doing the job and nothing of this brain's is sent
+        why_not = b.not_ready(sit)
+        ready = why_not is None
+        if set_ready is not None and ready != bool(sit.policy.get(f"brain_{b.name}_ready")):
+            set_ready(b.name, ready, why_not or "it has the estimates it needs")
+        if not ready:
+            waiting[b.name] = why_not
             continue
         proposals += b.propose(sit)
         if b.errors:
             errors[b.name] = b.errors
     proposals = settle(sit, proposals)
     summary = {"proposed": len(proposals), "sent": 0, "inbox": 0, "refreshed": 0, "failed": 0}
+    if waiting:
+        summary["not_ready"] = waiting
     for p in proposals:
         acting = levels[p.brain] == "act" and not p.outside_limits and not p.conflict
         why = (

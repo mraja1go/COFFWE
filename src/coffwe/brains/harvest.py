@@ -27,6 +27,14 @@ OVERRIPE_URGENT = 0.4  # share of the hanging cherry over-ripe: losing it soon
 
 
 class HarvestBrain(Brain):
+    def needs(self, sit):
+        return [
+            (f"crop:{b.code}-{v}", "ripe_kg")
+            for b in BLOCKS
+            for v in ("AR", "RB")
+            if v in b.plantings
+        ]
+
     name = "harvest"
     title = "Harvest brain"
     about = "Tomorrow's picking crews from the twin's ripe-cherry estimate"

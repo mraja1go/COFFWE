@@ -178,7 +178,9 @@ def _db_mb() -> float:
         return c.execute("SELECT pg_database_size(current_database())").fetchone()[0] / 2**20
 
 
-def run(days: int = DAYS, speed: float = SPEED, stepped: bool = False) -> Path:
+def run(
+    days: int = DAYS, speed: float = SPEED, stepped: bool = False, warmup: float = WARMUP_DAYS
+) -> Path:
     """`stepped`: the estate's clock moves an hour only when the sensors' data is stored, the
     twin has caught up and (at 19:00) the brains have planned -- as fast as the computer allows,
     and immune to sleep. Otherwise it follows the wall clock at `speed`."""
@@ -211,6 +213,7 @@ def run(days: int = DAYS, speed: float = SPEED, stepped: bool = False) -> Path:
         "seed": SEED,
         "speed": None if stepped else speed,
         "clock": "stepped" if stepped else "wall",
+        "warmup_days": warmup,
         "days": days,
         "started_wall": datetime.now().isoformat(),
         "samples": [],
@@ -261,7 +264,7 @@ def run(days: int = DAYS, speed: float = SPEED, stepped: bool = False) -> Path:
                     " (did the computer sleep?): stopped"
                 )
                 break
-            if ARM == "brains" and not manifest.get("brains_on") and day >= WARMUP_DAYS:
+            if ARM == "brains" and not manifest.get("brains_on") and day >= warmup:
                 api(
                     "estate/controls",
                     "POST",

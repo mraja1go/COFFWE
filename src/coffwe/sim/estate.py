@@ -267,6 +267,11 @@ class Estate:
     def _begin_day(self) -> None:
         day = self.day
         pol = effective_policy(self.controls, day) if self.controls else dict(POLICY_DEFAULTS)
+        for area in ("water", "harvest", "pest", "herd"):
+            # Phase 5: a brain takes over only once it is ready (the brains say so when the twin
+            # has the estimates it needs); till then the baseline keeps doing that job
+            if pol.get(f"brain_{area}", "off") != "off" and not pol.get(f"brain_{area}_ready"):
+                pol = pol | {f"brain_{area}": "off"}
         for model in (self.manager, self.harvest, self.machines, self.bees):
             if model is not None:
                 model.pol = pol  # the rules each decides by today
@@ -681,6 +686,10 @@ class Estate:
             return {"gleaned": a["block"]}
         if action == "service":
             m = self.machines.machines[a["asset"]]
+            if a.get("repair") and m.status != "faulty":  # (a hurried repair that arrives after
+                # the mechanic finished: nothing to do -- P5 M4 found such orders taking a
+                # just-repaired machine out of action for another day, as a "service")
+                return {"note": f"{m.code} is already back in service"}
             if m.status == "faulty":
                 m.back_on = min(m.back_on or day, day + timedelta(days=1))
                 self.machines._event(day, m, "repair", "repair expedited (your order)")

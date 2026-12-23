@@ -327,6 +327,7 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
                             "title": b.title,
                             "about": b.about,
                             "level": sit.level(b.name),
+                            "ready": bool(sit.policy.get(f"brain_{b.name}_ready")),
                             "rules": [{"name": r.name, "about": r.about} for r in b.rules],
                         }
                         for b in all_brains()

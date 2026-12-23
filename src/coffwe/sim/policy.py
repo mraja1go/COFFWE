@@ -205,7 +205,13 @@ POLICIES: dict[str, tuple[str, str, object, str]] = {
     ),
 }
 
-DEFAULTS = {k: v[2] for k, v in POLICIES.items()}
+# Set by the brains themselves, not by you (so not on the Policies page): a brain that is on
+# takes over its area only once it is ready -- it has the estimates its rules need. Until then
+# the baseline keeps doing the job (P5 M4: a brain switched on with a cold twin sent no crews
+# for three days while the cherry ripened).
+READY = {f"brain_{a}_ready": False for a in ("water", "harvest", "pest", "herd")}
+
+DEFAULTS = {k: v[2] for k, v in POLICIES.items()} | READY
 BRAIN_LEVELS = ("off", "advise", "act")
 CHOICES = {
     "scouting_mode": ("people", "machines", "both"),
@@ -216,9 +222,9 @@ CHOICES = {
 def validate(params: dict) -> dict:
     out = {}
     for k, v in params.items():
-        if k not in POLICIES:
+        if k not in POLICIES and k not in READY:
             raise ValueError(f"unknown policy {k!r}")
-        d = POLICIES[k][2]
+        d = POLICIES[k][2] if k in POLICIES else READY[k]
         if isinstance(d, bool):
             v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
         elif isinstance(d, (int, float)) and not isinstance(d, bool):

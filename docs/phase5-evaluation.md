@@ -6,32 +6,32 @@ In **baseline** the estate's own manager decides everything, partly from the sim
 
 | Measure | Baseline | Brains | Brains − baseline |
 |---|---|---|---|
-| Cherry picked (kg) | 64,840 | 64,420 | -420 (-1%) ❌ |
-| … Arabica (kg) | 23,043 | 22,319 | -724 (-3%) ❌ |
-| … Robusta (kg) | 41,797 | 42,101 | +304 (+1%) ✅ |
-| Cherry that ripened (kg, truth) | 64,610 | 64,628 | +18 (+0%) |
+| Cherry picked (kg) | 64,840 | 64,223 | -617 (-1%) ❌ |
+| … Arabica (kg) | 23,043 | 22,343 | -700 (-3%) ❌ |
+| … Robusta (kg) | 41,797 | 41,880 | +83 (+0%) |
+| Cherry that ripened (kg, truth) | 64,610 | 64,627 | +17 (+0%) |
 | Ripe cherry on the bushes at the start (kg, truth) | 3,622 | 3,655 | +33 (+1%) |
-| Share of the ripe crop picked (ripe at the start + ripened) | 95.0% | 94.3% | -0.7 points ❌ |
-| Ripe cherry still hanging at the end (kg, truth) | 820 | 943 | +123 (+15%) ❌ |
+| Share of the ripe crop picked (ripe at the start + ripened) | 95.0% | 94.1% | -0.9 points ❌ |
+| Ripe cherry still hanging at the end (kg, truth) | 820 | 1,030 | +210 (+26%) ❌ |
 | Berry borer, mean share of berries (truth) | 0.018 | 0.020 | +0.001 ❌ |
-| Berry borer, peak | 0.049 | 0.058 | +0.008 ❌ |
+| Berry borer, peak | 0.049 | 0.048 | -0.001 ✅ |
 | Leaf rust on Arabica, mean (truth) | 0.067 | 0.067 | 0.000 |
 | Leaf rust, peak | 0.147 | 0.147 | 0.000 |
-| Picker-days | 2,137 | 2,134 | -3 (-0%) |
+| Picker-days | 2,137 | 2,103 | -34 (-2%) |
 | Irrigation pump hours | 108 | 90 | -18 (-17%) |
 | Irrigation block-days (valve cycles) | 18 | 15 | -3 (-17%) |
 | Block-days water-stressed (truth) | 938 | 941 | +3 (+0%) |
 | Copper sulphate used (kg) | 0 | 0 | 0 |
-| Beauveria used (kg) | 31.2 | 32.8 | +1.6 (+5%) |
+| Beauveria used (kg) | 31.2 | 26.4 | -4.8 (-15%) |
 | Honey harvested (kg) | 42.3 | 44.5 | +2.2 (+5%) ✅ |
 | Sugar fed (kg) | 0.000 | 0.000 | 0.000 |
 | Hive-days under 0.3 kg of stores (truth) | 827 | 827 | 0 (+0%) |
-| Machine breakdowns | 4 | 6 | +2 (+50%) ❌ |
-| Machine services | 0 | 9 | +9 |
-| Machine-days out of action (truth) | 5 | 10 | +5 (+100%) ❌ |
-| Coffee picked, value (₹, dried) | 5,788,842 | 5,763,182 | -25,660 (-0%) |
-| Rough margin (₹: coffee + honey − wages − sprays − sugar) | 4,618,482 | 4,594,738 | -23,744 (-1%) ❌ |
+| Machine breakdowns | 4 | 4 | 0 (+0%) |
+| Machine services | 0 | 0 | 0 |
+| Machine-days out of action (truth) | 5 | 6 | +1 (+20%) ❌ |
+| Coffee picked, value (₹, dried) | 5,788,842 | 5,743,696 | -45,146 (-1%) ❌ |
+| Rough margin (₹: coffee + honey − wages − sprays − sugar) | 4,618,482 | 4,595,182 | -23,300 (-1%) ❌ |
 
-**Sprays and gleaning:** baseline {'beauveria': 12, 'gleaning': 2}; brains {'beauveria': 12, 'gleaning': 8}.
+**Sprays and gleaning:** baseline {'beauveria': 12, 'gleaning': 2}; brains {'beauveria': 10, 'gleaning': 6}.
 **Colonies lost:** baseline {'absconded': 1}; brains {'absconded': 1}.
-**The brains' proposals:** {'expired': 39, 'sent': 707, 'superseded': 1}; by brain: [['harvest', 'sent', 639], ['herd', 'expired', 31], ['herd', 'sent', 33], ['pest', 'sent', 20], ['pest', 'superseded', 1], ['water', 'expired', 8], ['water', 'sent', 15]].
+**The brains' proposals:** {'expired': 39, 'sent': 686, 'superseded': 1}; by brain: [['harvest', 'sent', 626], ['herd', 'expired', 31], ['herd', 'sent', 29], ['pest', 'sent', 16], ['pest', 'superseded', 1], ['water', 'expired', 8], ['water', 'sent', 15]].

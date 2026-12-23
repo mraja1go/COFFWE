@@ -52,6 +52,14 @@ HARVEST_LEFT_KG_PER_PLANT = 0.03  # less than this left (hanging + to come) = th
 
 
 class PestBrain(Brain):
+    def needs(self, sit):
+        return [
+            (f"crop:{b.code}-{v}", "hanging_kg")
+            for b in BLOCKS
+            for v in ("AR", "RB")
+            if v in b.plantings
+        ]
+
     name = "pest"
     title = "Pest brain"
     about = "Beauveria and Bordeaux sprays and gleaning, from scouting and the risk forecasts"
