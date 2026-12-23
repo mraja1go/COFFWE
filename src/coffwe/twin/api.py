@@ -303,6 +303,15 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
             "order", p.params, p.start, None, f"{p.brain} brain · {p.rule}: {p.title}"[:200]
         )
 
+    def _brain_ready(brain, ready, why):  # (Plan now sets the ready switches too)
+        return live.add_control(
+            "policy",
+            {f"brain_{brain}_ready": ready},
+            None,
+            None,
+            f"{brain} brain {'ready to take over' if ready else 'not ready'}: {why}"[:200],
+        )
+
     @app.get("/api/brains")
     async def brains_status():
         """Each brain, its level (off / advise / act), its rules, and the last plan."""
@@ -362,7 +371,7 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
         def go():
             with psycopg.connect(db_url) as c:
                 now = c.execute("SELECT estate_now()").fetchone()[0]
-                return run(c, now, all_brains(), _brain_send, kind="manual")
+                return run(c, now, all_brains(), _brain_send, kind="manual", set_ready=_brain_ready)
 
         return await asyncio.to_thread(go)
 
