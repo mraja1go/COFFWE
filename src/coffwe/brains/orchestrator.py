@@ -4,10 +4,11 @@ Each run:
   1. every brain that is on proposes, from the same picture of what the estate knows;
   2. repeats are dropped: a job already ordered, a proposal already waiting in the Inbox (it is
      refreshed instead), or one you rejected in the last REJECTED_DAYS days;
-  3. shared things are shared out, most urgent first: pickers, water above the reservoir's
+  3. clashes are settled: a spray and an irrigation on the same block and day (the water
+     washes the spray off) -- one that can go ahead beats one waiting for you, then the more
+     urgent wins;
+  4. shared things are shared out, the same way round: pickers, water above the reservoir's
      reserve, the field gangs; what doesn't fit is a conflict;
-  4. clashes are settled: a spray and an irrigation on the same block and day (the water
-     washes the spray off) -- the more urgent wins;
   5. routed: a brain allowed to act sends what is inside its limits and free of conflicts as
      an order; everything else goes to the Inbox, saying why.
 Every proposal, and the run itself, is written down.
@@ -87,6 +88,14 @@ def _share_pickers(ps: list[Proposal], have: float | None) -> None:
             p.evidence += f" (Wanted {need}; the {int(have)} pickers were shared out by need.)"
 
 
+def _first(p: Proposal) -> tuple[bool, int]:
+    """Who goes first for shared things and in clashes: what can go ahead now (inside its
+    brain's limits) before what must wait for you, then the more urgent. (P5 M4: sprays lost
+    clashes to dry-spell irrigation that needed your OK and never came -- and kept the field
+    gangs they'd been given, so no block was sprayed for three weeks while the borer rose.)"""
+    return (p.outside_limits is not None, p.rank)
+
+
 def _clashes(ps: list[Proposal]) -> None:
     by = {}
     for p in ps:
@@ -95,9 +104,12 @@ def _clashes(ps: list[Proposal]) -> None:
     for group in by.values():
         acts = {p.params.get("action") for p in group}
         if {"spray", "irrigate"} <= acts:
-            keep = min(group, key=lambda p: p.rank)
-            for p in group:
-                if p is not keep and p.params.get("action") in ("spray", "irrigate"):
+            # (only the spray and the water clash; a picking crew on the block is no part of it
+            # -- P5 M4: a crew "won" and blocked both, delaying a borer spray five days)
+            rivals = [p for p in group if p.params.get("action") in ("spray", "irrigate")]
+            keep = min(rivals, key=_first)  # (one that can go ahead beats one waiting for you)
+            for p in rivals:
+                if p is not keep:
                     p.conflict = f"clashes with '{keep.title}' (same block, same day)"
 
 
@@ -118,10 +130,12 @@ def settle(sit: Situation, ps: list[Proposal]) -> list[Proposal]:
         )
     }
     kept = [p for p in kept if p.key not in rejected]
+    _clashes(kept)  # (first: a proposal that loses a clash mustn't keep a share of anything)
+    kept_ok = [p for p in kept if p.conflict is None]
     cap = capacities(sit)
-    _share_pickers(kept, cap.get("pickers"))
+    _share_pickers(kept_ok, cap.get("pickers"))
     used: dict = {}
-    for p in sorted(kept, key=lambda p: p.rank):
+    for p in sorted(kept_ok, key=_first):
         for k, need in p.uses.items():
             have = cap.get(k)
             if have is None or k == "pickers":
@@ -143,7 +157,6 @@ def settle(sit: Situation, ps: list[Proposal]) -> list[Proposal]:
         else:
             for k, need in p.uses.items():
                 used[(k, _day(p))] = used.get((k, _day(p)), 0.0) + need
-    _clashes(kept)
     return kept
 
 

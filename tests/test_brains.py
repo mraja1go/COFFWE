@@ -518,3 +518,96 @@ def test_no_blossom_irrigation_on_new_years_eve():
     late = date(2027, 2, 21)  # (past Robusta's date, nothing blossomed: it still acts)
     sit = FakeSit(late, estimates={}, forecasts=dry_rain(late))
     assert [p for p in WaterBrain().propose(sit) if p.rule == "blossom"]
+
+
+def test_a_clash_loser_frees_its_gang_and_waiting_proposals_dont_block_others():
+    """M4 (seed 5151): sprays lost clashes to irrigation needing your OK -- and kept their field
+    gangs, so no other block was sprayed for three weeks while the borer rose."""
+    from datetime import datetime
+
+    from coffwe.brains.core import Proposal
+    from coffwe.brains.orchestrator import FIELD_GANGS_PER_DAY, settle
+    from coffwe.brains.situation import IST
+
+    today = date(2027, 3, 21)
+    start = datetime(2027, 3, 22, 7, tzinfo=IST)
+
+    def spray(block):
+        return Proposal(
+            brain="pest",
+            rule="beauveria",
+            urgency="act",
+            title=f"Spray {block}",
+            evidence="",
+            params={"action": "spray", "block": block, "product": "beauveria"},
+            start=start,
+            key=f"spray:{block}",
+            uses={"field_gang": 1},
+        )
+
+    def water(block):
+        p = Proposal(
+            brain="water",
+            rule="dry_spell",
+            urgency="act",
+            title=f"Irrigate {block}",
+            evidence="",
+            params={"action": "irrigate", "block": block, "mm": 20},
+            start=start.replace(hour=0),
+            key=f"irrigate:{block}",
+        )
+        p.outside_limits = "your standing rule says no dry-season irrigation"
+        return p
+
+    blocks = [f"B{i}" for i in range(1, 11)]
+    ps = [water(b) for b in ("B1", "B2", "B3")] + [spray(b) for b in blocks]
+    out = settle(FakeSit(today), ps)
+    sent = [p.params["block"] for p in out if p.params["action"] == "spray" and p.conflict is None]
+    assert len(sent) == FIELD_GANGS_PER_DAY  # (every gang used...)
+    assert all(p.conflict for p in out if p.params["action"] == "irrigate")  # (...the sprays won)
+
+
+def test_a_picking_crew_doesnt_decide_a_spray_irrigation_clash():
+    """M4 (seed 5151): a crew on the block won the clash and blocked the spray for five days."""
+    from datetime import datetime
+
+    from coffwe.brains.core import Proposal
+    from coffwe.brains.orchestrator import settle
+    from coffwe.brains.situation import IST
+
+    start = datetime(2027, 3, 23, 0, tzinfo=IST)
+    pick = Proposal(
+        brain="harvest",
+        rule="crews",
+        urgency="urgent",
+        title="Send 9 pickers to B10",
+        evidence="",
+        params={"action": "pick", "block": "B10", "pickers": 9},
+        start=start,
+        key="pick:B10",
+    )
+    spray = Proposal(
+        brain="pest",
+        rule="beauveria",
+        urgency="act",
+        title="Spray B10",
+        evidence="",
+        params={"action": "spray", "block": "B10", "product": "beauveria"},
+        start=start.replace(hour=7),
+        key="spray:B10",
+        uses={"field_gang": 1},
+    )
+    water = Proposal(
+        brain="water",
+        rule="dry_spell",
+        urgency="act",
+        title="Irrigate B10",
+        evidence="",
+        params={"action": "irrigate", "block": "B10", "mm": 20},
+        start=start,
+        key="irrigate:B10",
+    )
+    water.outside_limits = "your standing rule says no dry-season irrigation"
+    out = {p.key: p for p in settle(FakeSit(date(2027, 3, 22)), [pick, spray, water])}
+    assert out["pick:B10"].conflict is None and out["spray:B10"].conflict is None
+    assert out["irrigate:B10"].conflict  # (the spray, which can go ahead, wins)

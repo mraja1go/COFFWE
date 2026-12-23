@@ -491,7 +491,10 @@ class LiveEstate:
                         f" {can_reach.astimezone(IST_ZONE):%d %b %H:%M})"
                     )
                 yesterday = local.date() - timedelta(days=1)
-                if daily_done is not None and local.hour >= 3 and daily_done < yesterday:
+                midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+                closed_yesterday = next_hour >= midnight  # (it can't do a day it hasn't closed:
+                # waiting for that while it waits for readings only the clock brings is a deadlock)
+                if daily_done is not None and closed_yesterday and daily_done < yesterday:
                     return f"the twin's daily work (done through {daily_done})"
             if self.wait_brains and local.hour == BRAINS_HOUR:
                 planned = c.execute(  # (tonight's: made at or after 19:00)

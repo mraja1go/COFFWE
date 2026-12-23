@@ -55,3 +55,34 @@ def test_pausing_a_stepped_estate_holds_its_clock():
     assert live.pace() is False  # (held: it doesn't move)
     live.set_clock(running=True)
     assert live.hold is False
+
+
+def test_the_clock_doesnt_wait_for_a_day_the_twin_hasnt_closed(monkeypatch):
+    """Seed 5151: the twin waited for a mast outage's readings (only the clock brings them)
+    while the clock waited for the twin's daily work on that day -- a deadlock."""
+    rows = {}
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, args=None):
+            return SimpleNamespace(fetchone=lambda: rows["twin"] if "twin_runs" in sql else (0,))
+
+    from coffwe.live import service
+
+    monkeypatch.setattr("psycopg.connect", lambda url: Conn())
+    live = LiveEstate.__new__(LiveEstate)
+    live.pg_url, live.mast_sent, live.wait_twin, live.wait_brains = "x", None, True, False
+    now = datetime(2026, 12, 24, 4, tzinfo=IST_ZONE)
+    day = now.date()
+    # waiting for 23 Dec 22:00's readings, daily work done through the 22nd: don't wait for it
+    rows["twin"] = (datetime(2026, 12, 23, 22, tzinfo=IST_ZONE), now, True, day - timedelta(days=2))
+    assert live._waiting_for(now) is None
+    # yesterday closed but its daily work not done: wait
+    rows["twin"] = (twin_can_reach(now), now, False, day - timedelta(days=2))
+    assert "daily" in live._waiting_for(now)
+    assert service  # (module imported for the patch target)

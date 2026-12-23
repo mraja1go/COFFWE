@@ -387,7 +387,7 @@ def write(seed: int | None = None) -> Path:
                 else ""
             )
             L.append(
-                f"| {label} | {fmt(a)} | {fmt(b)} | {('+' if diff > 0 else '')}{fmt(diff) if key != 'picked_share' else f'{diff * 100:+.1f} points'}{pct}{mark} |"
+                f"| {label} | {fmt(a)} | {fmt(b)} | {(('+' if diff > 0 else '') + fmt(diff)) if key != 'picked_share' else f'{diff * 100:+.1f} points'}{pct}{mark} |"
             )
     L += [
         "",
