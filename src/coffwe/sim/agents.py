@@ -678,12 +678,19 @@ class AgentWorld:
             if self._ripe_on(estate, j) >= 0.05:
                 self.claimed.add(j)
                 return j
-        # far corners: any unclaimed bush with ripe cherry in the unit
+        # far corners: any unclaimed bush with ripe cherry in the unit. (Vectorized: the ripe
+        # test first, over the whole unit at once; then the few that pass are checked one by
+        # one. The same bushes, in the same order, as the plain loop -- which, with idle
+        # crews in a picked-out unit, ran once a minute per picker and was most of the
+        # harness's time. A bush picked today has no ripe cherry by _ripe_on, and fails the
+        # repick gap anyway.)
+        pl = estate.plants
+        ia = np.asarray(idx)
+        cand = ia[(pl.cherry_kg[ia] * pl.ripe_share[ia]) >= 0.05]
         ripe = [
             int(j)
-            for j in idx
+            for j in cand
             if j not in self.claimed
-            and self._ripe_on(estate, int(j)) >= 0.05
             and (
                 self.picked_on.get(int(j)) is None
                 or (self.today - self.picked_on[int(j)]).days >= REPICK_DAYS
@@ -691,9 +698,8 @@ class AgentWorld:
         ]
         if not ripe:
             return None
-        j = min(
-            ripe, key=lambda j: (estate.plants.x[j] - a.x) ** 2 + (estate.plants.y[j] - a.y) ** 2
-        )
+        d2 = (pl.x[ripe] - a.x) ** 2 + (pl.y[ripe] - a.y) ** 2
+        j = ripe[int(np.argmin(d2))]  # (the first nearest, as min() takes)
         self.claimed.add(j)
         return j
 

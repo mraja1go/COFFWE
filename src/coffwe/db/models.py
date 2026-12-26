@@ -1089,7 +1089,9 @@ class PlantEvent(Base):
     day: Mapped[date] = mapped_column(index=True)
     tag: Mapped[str] = mapped_column(String(16), index=True)
     event: Mapped[str] = mapped_column(String(16))
-    cause: Mapped[str | None] = mapped_column(String(40))
+    # (80: a replanting's cause carries its planting number -- "gap filling, with the rains
+    # (planting no. 2)" is 44 characters; Phase 6 M1 found 40 stopping the books in the rains)
+    cause: Mapped[str | None] = mapped_column(String(80))
 
 
 class PlantObservation(Base):

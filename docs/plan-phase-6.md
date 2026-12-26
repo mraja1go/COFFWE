@@ -75,6 +75,8 @@ tell later whether deep learning helps.
   sprays, crews and irrigation on the same days?). Where they disagree, the reason is written
   down.
 
+*(M1 done 2026-12-26: the harness runs the twin's real daily estimators (your choice), a year in ~13 min, and agrees with full runs on two seeds; 70 factory seasons, all clean.)*
+
 **M2 — Better weak forecasts.**
 - **A borer nowcast** per block: today's *true* borer level estimated from scouting (however
   thin), traps, weather and the last spray -- with an uncertainty. This is the sensing gap,
