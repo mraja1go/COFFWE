@@ -87,6 +87,8 @@ tell later whether deep learning helps.
 - **Hive stores** through a long dearth; **pest risk** with machine-scouting summaries.
 - Each against its M6 model on validation seeds; promoted only if better.
 
+*(M2 done 2026-12-27: all four forecasts beat what they'd replace -- borer nowcast 98.6% vs 78% of bad weeks caught at 1% vs 13.6% false alarms; machine breakdown a modest win, its ceiling set by chance; hive stores 25-45% more accurate; pest risk AUC 0.94 vs 0.87, rust 79% vs 5% caught at 50%.)*
+
 **M3 — Learned decisions.**
 - **Pest:** spray from the nowcast (predicted borer against your threshold, with its
   uncertainty) instead of thresholds on raw scouting and traps.

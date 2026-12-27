@@ -44,6 +44,13 @@ def main() -> None:
     f.add_argument("--seeds", default="2000-2034", help="a range like 2000-2034")
     f.add_argument("--arms", default="baseline,brains")
     f.add_argument("--workers", type=int, default=5)
+    d = sub.add_parser("datasets", help="build a task's dataset from the factory's seasons")
+    d.add_argument("task", choices=["borer", "machine", "hive", "rust"])
+    d.add_argument("--arms", default="baseline")
+    sub.add_parser("nowcast", help="train and judge the borer nowcast")
+    sub.add_parser("machines", help="train and judge the machine-breakdown model")
+    sub.add_parser("hives", help="train and judge the hive-stores forecast")
+    sub.add_parser("risk", help="train and judge the pest-risk forecasts")
     g = sub.add_parser("agree", help="the harness against a full run of the same seed")
     g.add_argument("seed", type=int)
     r = sub.add_parser("harness-run")  # (internal: the season itself, in its own process)
@@ -60,6 +67,31 @@ def main() -> None:
         lo, _, hi = a.seeds.partition("-")
         seeds = range(int(lo), int(hi or lo) + 1)
         print(factory(seeds, tuple(a.arms.split(",")), a.workers))
+        return
+    if a.cmd == "datasets":
+        from coffwe.learn.datasets import build
+
+        print(build(a.task, tuple(a.arms.split(","))))
+        return
+    if a.cmd == "nowcast":
+        from coffwe.learn.nowcast import train_and_judge
+
+        print(json.dumps(train_and_judge(), indent=1))
+        return
+    if a.cmd == "machines":
+        from coffwe.learn.machines import train_and_judge as machines
+
+        print(json.dumps(machines(), indent=1))
+        return
+    if a.cmd == "hives":
+        from coffwe.learn.hives import train_and_judge as hives
+
+        print(json.dumps(hives(), indent=1))
+        return
+    if a.cmd == "risk":
+        from coffwe.learn.risk import train_and_judge as risk
+
+        print(json.dumps(risk(), indent=1))
         return
     if a.cmd == "agree":
         from coffwe.learn.agree import main as agree
