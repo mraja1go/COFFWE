@@ -49,7 +49,9 @@ def train_and_judge() -> dict:
     from sklearn.ensemble import HistGradientBoostingRegressor
 
     df = pd.read_parquet(DATA)
-    tr, va = df[df.split == "train"], df[df.split == "validation"]
+    from coffwe.learn.features import cap
+
+    tr, va = cap(df[df.split == "train"]), cap(df[df.split == "validation"])  # (as when deciding)
     model = HistGradientBoostingRegressor(
         max_iter=400, learning_rate=0.05, max_leaf_nodes=31, random_state=0
     )

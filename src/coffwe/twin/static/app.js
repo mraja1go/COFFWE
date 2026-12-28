@@ -2334,9 +2334,10 @@ function orderText(p) {
 async function renderInbox() {
   const s = await inboxCount();
   if (s) {
-    $("brains-table").innerHTML = `<table class="score"><tr><th>Brain</th><th>What it decides</th><th>Level</th></tr>` +
+    $("brains-table").innerHTML = `<table class="score"><tr><th>Brain</th><th>What it decides</th><th>Level</th><th>Decides by</th></tr>` +
       s.brains.map((b) => `<tr><td><b>${pEsc(b.title)}</b><div class="muted small">${b.rules.map((r) => pEsc(r.name.replaceAll("_", " "))).join(" · ")}</div></td><td class="small">${pEsc(b.about)}</td>
-        <td><select data-brain="${b.name}">${BRAIN_LEVELS.map((l) => `<option ${l === b.level ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("") + `</table>`;
+        <td><select data-brain="${b.name}">${BRAIN_LEVELS.map((l) => `<option ${l === b.level ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+        <td><select data-engine="${b.name}" ${b.learned_available ? "" : "disabled title='no learned version yet'"}>${["rules", "learned"].map((l) => `<option ${l === (b.engine || "rules") ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("") + `</table>`;
     const l = s.last_run;
     $("brains-last").textContent = l ? `last plan ${fmtTime(l.at)} (${l.kind}): ${l.summary.sent || 0} sent, ${l.summary.inbox || 0} to you` +
       (l.summary.errors && Object.keys(l.summary.errors).length ? ", errors: " + JSON.stringify(l.summary.errors) : "") : "no plan yet";
@@ -2379,6 +2380,7 @@ $("open-inbox").addEventListener("click", () => {
 $("brains-apply").addEventListener("click", async () => {
   const body = {};
   document.querySelectorAll("#brains-table select[data-brain]").forEach((s) => { body[s.dataset.brain] = s.value; });
+  document.querySelectorAll("#brains-table select[data-engine]:not([disabled])").forEach((s) => { body[`${s.dataset.engine}_engine`] = s.value; });
   try { await post("/api/brains/levels", body); renderInbox(); } catch (e) { alert(e.message); }
 });
 $("brains-run").addEventListener("click", async () => {

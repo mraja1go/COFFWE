@@ -260,7 +260,13 @@ def measure(arm: str, d0: date, d1: date) -> dict:
         picked.get("AR", 0) * OUTTURN["AR"] * price["coffee_arabica"]
         + picked.get("RB", 0) * OUTTURN["RB"] * price["coffee_robusta"]
     )
-    spray_rs = sum(inputs.values()) * price["biocontrol"]
+    # each spray material at its own price (Phase 6: one "biocontrol average" for all three
+    # charged Bordeaux's lime at ~20x its price, penalising whoever sprayed Bordeaux most)
+    spray_rs = (
+        inputs.get("CU-SULPHATE", 0) * price["copper_sulphate"]
+        + inputs.get("LIME", 0) * price["lime"]
+        + inputs.get("BEAUVERIA", 0) * price["beauveria"]
+    )
     margin = (
         coffee_rs
         + honey * price["honey"]

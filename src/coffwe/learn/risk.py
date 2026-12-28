@@ -80,7 +80,9 @@ def train_and_judge() -> dict:
     r = rust[(rust.variety == "AR") & (rust.rust_now < 0.08) & rust.rust_max_28d.notna()].copy()
     r["y"] = (r.rust_max_28d >= 0.08).astype(int)
     r["split"] = np.where(r.seed >= 2030, "validation", "train")
-    tr, va = r[r.split == "train"], r[r.split == "validation"]
+    from coffwe.learn.features import cap
+
+    tr, va = cap(r[r.split == "train"]), cap(r[r.split == "validation"])  # (as when deciding)
     cr = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=0).fit(
         tr[RUST_FEATURES].astype(float), tr.y
     )

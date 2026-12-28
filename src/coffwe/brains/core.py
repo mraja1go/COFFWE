@@ -52,10 +52,16 @@ class Brain:
     about = ""
 
     def __init__(self) -> None:
+        # every rule of the class and its parents (a learned version overrides some rules and
+        # keeps the rest), in the parents' order, a subclass's version replacing its parent's
+        found: dict = {}
+        for cls in reversed(type(self).__mro__):
+            for name, f in cls.__dict__.items():
+                if callable(f) and getattr(f, "_is_rule", False):
+                    found[name] = f
         self.rules = [
             Rule(f.__name__, (f.__doc__ or "").strip().split("\n")[0], f.__get__(self))
-            for f in type(self).__dict__.values()
-            if callable(f) and getattr(f, "_is_rule", False)
+            for f in found.values()
         ]
         self.errors: list[str] = []
 

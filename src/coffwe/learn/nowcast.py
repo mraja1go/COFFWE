@@ -54,7 +54,11 @@ HIGH, LOW, ACT = 0.05, 0.03, 0.035  # the spray threshold, a clearly-low level, 
 
 
 def _x(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.assign(variety_ar=(df.variety == "AR").astype(int))
+    from coffwe.learn.features import cap
+
+    df = cap(df).assign(
+        variety_ar=(df.variety == "AR").astype(int)
+    )  # (the same caps as when deciding)
     return df[FEATURES].astype(float)
 
 

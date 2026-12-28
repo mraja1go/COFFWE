@@ -87,8 +87,10 @@ def train_and_judge() -> dict:
     from sklearn.metrics import brier_score_loss, roc_auc_score
 
     df = pd.read_parquet(DATA)
-    tr, va = df[df.split == "train"].copy(), df[df.split == "validation"].copy()
-    lv = lives(tr)
+    from coffwe.learn.features import cap
+
+    lv = lives(df[df.split == "train"])  # (lives from the raw log, before the caps)
+    tr, va = cap(df[df.split == "train"]), cap(df[df.split == "validation"])  # (as when deciding)
     params = {}
     for kind, g in lv.groupby("kind"):
         if g.failed.sum() >= 3:  # (enough breakdowns to learn a life from)

@@ -32,7 +32,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("harness", help="one season in the fast harness")
     h.add_argument("--seed", type=int, required=True)
-    h.add_argument("--arm", choices=["baseline", "brains"], required=True)
+    h.add_argument("--arm", choices=["baseline", "brains", "learned"], required=True)
     h.add_argument(
         "--start", type=_when, default=date(2026, 10, 1), help="a date, or date and time"
     )
@@ -45,12 +45,18 @@ def main() -> None:
     f.add_argument("--arms", default="baseline,brains")
     f.add_argument("--workers", type=int, default=5)
     d = sub.add_parser("datasets", help="build a task's dataset from the factory's seasons")
-    d.add_argument("task", choices=["borer", "machine", "hive", "rust"])
+    d.add_argument("task", choices=["borer", "machine", "hive", "rust", "crop", "water"])
     d.add_argument("--arms", default="baseline")
     sub.add_parser("nowcast", help="train and judge the borer nowcast")
     sub.add_parser("machines", help="train and judge the machine-breakdown model")
     sub.add_parser("hives", help="train and judge the hive-stores forecast")
     sub.add_parser("risk", help="train and judge the pest-risk forecasts")
+    sub.add_parser("crop", help="train and judge the pickable-tomorrow model")
+    sub.add_parser("water", help="train and judge the available-water model")
+    cp = sub.add_parser(
+        "compare", help="baseline, rule brains and learned brains on the same seasons"
+    )
+    cp.add_argument("--seeds", default="2030-2034")
     g = sub.add_parser("agree", help="the harness against a full run of the same seed")
     g.add_argument("seed", type=int)
     r = sub.add_parser("harness-run")  # (internal: the season itself, in its own process)
@@ -92,6 +98,22 @@ def main() -> None:
         from coffwe.learn.risk import train_and_judge as risk
 
         print(json.dumps(risk(), indent=1))
+        return
+    if a.cmd == "crop":
+        from coffwe.learn.crop import train_and_judge as crop
+
+        print(json.dumps(crop(), indent=1))
+        return
+    if a.cmd == "water":
+        from coffwe.learn.water import train_and_judge as water
+
+        print(json.dumps(water(), indent=1))
+        return
+    if a.cmd == "compare":
+        from coffwe.learn.compare import main as compare
+
+        lo, _, hi = a.seeds.partition("-")
+        print(compare(range(int(lo), int(hi or lo) + 1)).read_text())
         return
     if a.cmd == "agree":
         from coffwe.learn.agree import main as agree

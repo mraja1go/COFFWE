@@ -203,7 +203,8 @@ def skip_unread_twin_work() -> None:
 @dataclass
 class Harness:
     seed: int
-    arm: str  # "baseline" (the estate's own manager) or "brains" (all four act)
+    arm: str  # "baseline" (the estate's own manager), "brains" (all four act, by their rules)
+    # or "learned" (all four act, each by its learned version -- Phase 6 M3)
     start: date | datetime = date(2026, 10, 1)  # (a date starts at 06:00)
     days: int = 365
     name: str = ""
@@ -329,8 +330,11 @@ class Harness:
         stats = {"orders": 0, "plans": 0, "twin_days": 0}
         while t < end:
             t += timedelta(hours=1)
-            if self.arm == "brains" and on is not None and t >= on:
-                policy(BRAINS_ON, "harness: every brain acts")
+            if self.arm in ("brains", "learned") and on is not None and t >= on:
+                engines = (
+                    {f"{k}_engine": "learned" for k in BRAINS_ON} if self.arm == "learned" else {}
+                )
+                policy(BRAINS_ON | engines, f"harness: every brain acts ({self.arm})")
                 on = None
             a = time.perf_counter()
             with live.lock:
@@ -360,7 +364,7 @@ class Harness:
                 c.commit()
                 stats["twin_days"] += 1
                 tm["twin"] += time.perf_counter() - a
-            if local.hour == BRAINS_HOUR and self.arm == "brains":
+            if local.hour == BRAINS_HOUR and self.arm in ("brains", "learned"):
                 a = time.perf_counter()
                 s = plan(c, t, brains, send, kind="nightly", set_ready=set_ready)
                 c.commit()

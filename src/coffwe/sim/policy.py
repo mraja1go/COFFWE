@@ -203,6 +203,17 @@ POLICIES: dict[str, tuple[str, str, object, str]] = {
         "off",
         "Hive feeding and harvests, machine service: off / advise / act",
     ),
+    # Phase 6: how each brain decides -- its Phase 5 rules, or its learned version (models
+    # trained on simulated seasons; the same orders, limits, evidence and Inbox)
+    **{
+        f"brain_{a}_engine": ("AI brains", f"{label} brain decides by", "rules", "rules / learned")
+        for a, label in (
+            ("water", "Water"),
+            ("harvest", "Harvest"),
+            ("pest", "Pest"),
+            ("herd", "Herd"),
+        )
+    },
 }
 
 # Set by the brains themselves, not by you (so not on the Policies page): a brain that is on
@@ -213,9 +224,11 @@ READY = {f"brain_{a}_ready": False for a in ("water", "harvest", "pest", "herd")
 
 DEFAULTS = {k: v[2] for k, v in POLICIES.items()} | READY
 BRAIN_LEVELS = ("off", "advise", "act")
+BRAIN_ENGINES = ("rules", "learned")
 CHOICES = {
     "scouting_mode": ("people", "machines", "both"),
     **{k: BRAIN_LEVELS for k in ("brain_water", "brain_harvest", "brain_pest", "brain_herd")},
+    **{f"brain_{a}_engine": BRAIN_ENGINES for a in ("water", "harvest", "pest", "herd")},
 }
 
 

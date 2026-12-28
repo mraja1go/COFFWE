@@ -54,6 +54,11 @@ PRICES: dict[str, tuple[str, str, float]] = {
     "wage": ("Labour", "worker-day", 550.0),
     "fertilizer": ("Fertilizer (average)", "kg", 28.0),
     "biocontrol": ("Sprays and biocontrol (average)", "kg", 450.0),
+    # (Phase 6: the scorecard prices each spray material on its own -- the average charged the
+    # lime in Bordeaux mixture at a biocontrol's price, ~20x too much)
+    "copper_sulphate": ("Copper sulphate (Bordeaux)", "kg", 280.0),
+    "lime": ("Hydrated lime (Bordeaux)", "kg", 20.0),
+    "beauveria": ("Beauveria bassiana (formulated)", "kg", 450.0),
     "diesel": ("Diesel", "L", 92.0),
     "petrol": ("Petrol", "L", 102.0),
     "feed": ("Cattle and chicken feed", "kg", 32.0),

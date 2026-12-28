@@ -169,6 +169,9 @@ def run(
     set_ready: Callable[[str, bool, str], None] | None = None,
 ) -> dict:
     sit = Situation(conn, now)
+    from coffwe.brains import by_engine
+
+    brains = by_engine(sit, brains)  # (Phase 6: rules or learned, brain by brain)
     levels = {b.name: sit.level(b.name) for b in brains}
     proposals, errors, waiting = [], {}, {}
     for b in brains:

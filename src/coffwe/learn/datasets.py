@@ -183,9 +183,15 @@ def _one(job):
 
     load_dotenv(ROOT / ".env")
     task, db, seed, arm = job
-    return {"borer": borer_rows, "machine": machine_rows, "hive": hive_rows, "rust": rust_rows}[
-        task
-    ](db, seed, arm)
+    builders = {
+        "borer": borer_rows,
+        "machine": machine_rows,
+        "hive": hive_rows,
+        "rust": rust_rows,
+        "crop": crop_rows,
+        "water": water_rows,
+    }
+    return builders[task](db, seed, arm)
 
 
 def machine_rows(db: str, seed: int, arm: str) -> pd.DataFrame:
@@ -320,10 +326,13 @@ def hive_rows(db: str, seed: int, arm: str) -> pd.DataFrame:
         ["day", "hive", "frames"]
     ]
     df = s.merge(f, on=["day", "hive"], how="left").sort_values(["hive", "day"])
-    g = df.groupby("hive")
-    for lag in (7, 14):
-        df[f"stores_change_{lag}d"] = df.stores - g.stores.shift(lag)
-        df[f"frames_change_{lag}d"] = df.frames - g.frames.shift(lag)
+    for lag in (7, 14):  # (by date, not by row: a hive with a gap has no estimate that day)
+        past = df[["day", "hive", "stores", "frames"]].assign(day=df.day + pd.Timedelta(days=lag))
+        past = past.rename(columns={"stores": "s_past", "frames": "f_past"})
+        df = df.merge(past, on=["day", "hive"], how="left")
+        df[f"stores_change_{lag}d"] = df.stores - df.s_past
+        df[f"frames_change_{lag}d"] = df.frames - df.f_past
+        df = df.drop(columns=["s_past", "f_past"])
     truth["true_kg"] = truth.true_kg.astype(float)
     t14 = truth.assign(day=truth.day - pd.Timedelta(days=14)).rename(
         columns={"true_kg": "true_in_14d"}
@@ -464,3 +473,81 @@ def rust_rows(db: str, seed: int, arm: str) -> pd.DataFrame:
         f["tmean_14d"] = wx.loc[d - timedelta(days=13) : d].tmean.mean()
         rows.append(f)
     return pd.DataFrame(rows)
+
+
+def crop_rows(db: str, seed: int, arm: str) -> pd.DataFrame:
+    """The ripe-tomorrow model's rows for one season (November-April): the inputs from
+    features.crop_frame, and the label -- cherry ripe at the end of the day plus what ripens the
+    next day: what the next day's crew will find."""
+    from datetime import date as _date
+
+    from coffwe.learn.features import crop_frame
+
+    with _conn(db) as c:
+        x = crop_frame(c, _date(2026, 11, 1), _date(2027, 4, 30))
+        truth = _df(
+            c,
+            "SELECT day, split_part(entity, ':', 2), attr, value FROM answer_key_daily WHERE attr IN ('ripe_kg', 'ripened_kg')"
+            " AND day BETWEEN '2026-11-01' AND '2027-05-01'",
+            ["day", "unit", "attr", "v"],
+        )
+    if not len(x):
+        return x
+    truth["day"] = pd.to_datetime(truth.day)
+    truth["v"] = truth.v.astype(float)
+    t = truth.pivot_table(index=["day", "unit"], columns="attr", values="v").reset_index()
+    nxt = (
+        t[["day", "unit", "ripened_kg"]]
+        .assign(day=t.day - pd.Timedelta(days=1))
+        .rename(columns={"ripened_kg": "ripens_tomorrow"})
+    )
+    t = t.merge(nxt, on=["day", "unit"], how="left")
+    t["pickable_tomorrow"] = t.ripe_kg + t.ripens_tomorrow
+    x["day"] = pd.to_datetime(x.day)
+    x = x.merge(t[["day", "unit", "ripe_kg", "pickable_tomorrow"]], on=["day", "unit"], how="inner")
+    x["seed"], x["arm"] = seed, arm
+    return x[x.pickable_tomorrow.notna()]
+
+
+def water_rows(db: str, seed: int, arm: str) -> pd.DataFrame:
+    """The available-water model's rows for one season: the inputs from features.water_frame, the
+    true available water 3 days on (the answer key's soil moisture through the soil model, as the
+    twin computes it), and the Phase 4 soil forecast for that day, to compare."""
+    from datetime import date as _date
+
+    from coffwe.estate_data import BLOCKS
+    from coffwe.learn.features import water_frame
+    from coffwe.sim.soil import SoilModel
+
+    m = SoilModel(BLOCKS)
+    fc_, wp_ = m.s_fc / m.depth_mm, m.s_wp / m.depth_mm
+    bounds = {b.code: (wp_[i], fc_[i]) for i, b in enumerate(BLOCKS)}
+    with _conn(db) as c:
+        x = water_frame(c, _date(2026, 10, 1), _date(2027, 9, 27))
+        truth = _df(
+            c,
+            "SELECT day, split_part(entity, ':', 2), value FROM answer_key_daily WHERE attr = 'soil_moisture'"
+            " AND entity LIKE 'block:%%'",
+            ["day", "block", "sm"],
+        )
+        m6 = _df(
+            c,
+            "SELECT made_on, split_part(entity, ':', 2), (detail->>'available')::float FROM twin_forecasts"
+            " WHERE model = 'soil_moisture' AND target_day = made_on + 3",
+            ["day", "block", "m6_avail"],
+        )
+    if not len(x):
+        return x
+    truth["sm"] = truth.sm.astype(float)
+    truth["avail_true"] = [
+        (s - bounds[b][0]) / (bounds[b][1] - bounds[b][0])
+        for s, b in zip(truth.sm, truth.block, strict=True)
+    ]
+    t3 = truth.assign(day=pd.to_datetime(truth.day) - pd.Timedelta(days=3))[
+        ["day", "block", "avail_true"]
+    ].rename(columns={"avail_true": "avail_in_3d"})
+    x["day"] = pd.to_datetime(x.day)
+    m6["day"] = pd.to_datetime(m6.day)
+    x = x.merge(t3, on=["day", "block"], how="inner").merge(m6, on=["day", "block"], how="left")
+    x["seed"], x["arm"] = seed, arm
+    return x

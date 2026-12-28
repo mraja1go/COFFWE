@@ -316,6 +316,7 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
     async def brains_status():
         """Each brain, its level (off / advise / act), its rules, and the last plan."""
         from coffwe.brains import all_brains
+        from coffwe.brains.learned import LEARNED
         from coffwe.brains.situation import Situation
 
         def read():
@@ -337,6 +338,8 @@ def create_app(db_url: str, tick_s: float = TICK_S, live=None) -> FastAPI:
                             "about": b.about,
                             "level": sit.level(b.name),
                             "ready": bool(sit.policy.get(f"brain_{b.name}_ready")),
+                            "engine": sit.policy.get(f"brain_{b.name}_engine", "rules"),
+                            "learned_available": b.name in LEARNED,
                             "rules": [{"name": r.name, "about": r.about} for r in b.rules],
                         }
                         for b in all_brains()

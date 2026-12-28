@@ -99,6 +99,8 @@ tell later whether deep learning helps.
 - Each as a learned variant of its Phase 5 brain (same orders, limits, evidence and Inbox), so
   the rule version stays available.
 
+*(M3 done 2026-12-28: an engine switch per brain; four learned brains; on the validation seeds the learned Pest brain cuts rust and borer on every seed for ~Rs 35,000 a year more copper; learned Harvest +2.8% picker-days; margin -1.9% overall -- see docs/phase6-m3-validation.md.)*
+
 **M4 — Policies tuned by simulation.**
 - Each brain's settings (spray action level, trap level, gap days, crew sizing, blossom and
   backing timing, service risk) searched on the training seeds with the fast harness:
